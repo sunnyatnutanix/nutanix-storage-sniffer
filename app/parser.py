@@ -1,4 +1,3 @@
-import math
 import re
 
 def parse_size_to_bytes(size_str: str) -> int:
@@ -199,6 +198,185 @@ def parse_curator_chain_usage(chain_log: str) -> dict:
     return chain_usage
 
 
+_DEFAULT_DATA_REDUCTION_RATIOS = {
+    "clone": 1.0,
+    "snapshot": 1.0,
+    "dedup": 1.0,
+    "compression": 1.0,
+    "erasureCoding": 1.0,
+}
+
+_DATA_REDUCTION_TECHNIQUE_MAP = {
+    "clone": "clone",
+    "snapshot": "snapshot",
+    "dedup": "dedup",
+    "compression": "compression",
+    "erasure coding": "erasureCoding",
+    "erasurecoding": "erasureCoding",
+}
+
+
+def _safe_ratio(raw) -> float:
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return 1.0
+    if val != val or val <= 0:  # NaN or non-positive
+        return 1.0
+    return float(val)
+
+
+_TECHNIQUE_LABELS = {
+    "clone": "Clone",
+    "snapshot": "Snapshot",
+    "dedup": "Dedup",
+    "compression": "Compression",
+    "erasureCoding": "Erasure Coding",
+}
+
+
+def parse_curator_data_reduction_report(report_log: str) -> dict:
+    """Parse first ASCII table from display_data_reduction_report.
+
+    Expected columns: Container Id | Technique | Pre Reduction | Post Reduction | Saved | Ratio
+    Ignores the second table (compression technique breakdown).
+
+    Returns:
+      {
+        "<container_id>": {
+          "clone": 1.0, "snapshot": 1.0, ...,
+          "techniques": [
+            {"key": "clone", "technique": "Clone", "pre": "...", "post": "...",
+             "saved": "...", "ratio": 1.0, "pre_bytes": 0, "post_bytes": 0, "saved_bytes": 0}
+          ]
+        }
+      }
+    """
+    ratios_by_container = {}
+    if not report_log:
+        return ratios_by_container
+
+    header_cols = None
+    seen_second_table = False
+    for line in report_log.splitlines():
+        lower = line.lower()
+        # Second table typically mentions compression technique (LZ4/LZ4HC).
+        if header_cols is not None and ("lz4" in lower or "compression technique" in lower):
+            seen_second_table = True
+        if "|" not in line or line.strip().startswith("+"):
+            continue
+        parts = [p.strip() for p in line.split("|") if p.strip()]
+        if not parts:
+            continue
+
+        joined = " ".join(parts).lower()
+        if "container" in joined and "technique" in joined and "ratio" in joined:
+            if header_cols is not None:
+                # Hit a second technique table header — stop.
+                break
+            header_cols = [p.lower() for p in parts]
+            continue
+        if seen_second_table:
+            break
+        if header_cols is None:
+            continue
+        if not parts[0].isdigit():
+            continue
+
+        cid = str(parts[0])
+        col_idx = {}
+        for i, col in enumerate(header_cols):
+            c = col.strip()
+            if "technique" in c and "technique" not in col_idx:
+                col_idx["technique"] = i
+            elif c.startswith("pre") and "pre" not in col_idx:
+                col_idx["pre"] = i
+            elif c.startswith("post") and "post" not in col_idx:
+                col_idx["post"] = i
+            elif "saved" in c and "saved" not in col_idx:
+                col_idx["saved"] = i
+            elif c == "ratio" and "ratio" not in col_idx:
+                col_idx["ratio"] = i
+        tech_idx = col_idx.get("technique", 1 if len(parts) > 1 else None)
+        ratio_idx = col_idx.get("ratio", len(parts) - 1 if parts else None)
+        pre_idx = col_idx.get("pre", 2 if len(parts) > 2 else None)
+        post_idx = col_idx.get("post", 3 if len(parts) > 3 else None)
+        saved_idx = col_idx.get("saved", 4 if len(parts) > 4 else None)
+        if tech_idx is None or ratio_idx is None:
+            continue
+        if tech_idx >= len(parts) or ratio_idx >= len(parts):
+            continue
+
+        technique_label = parts[tech_idx].strip()
+        technique_raw = technique_label.lower()
+        technique_key = _DATA_REDUCTION_TECHNIQUE_MAP.get(technique_raw)
+        if not technique_key:
+            continue
+
+        pre_raw = parts[pre_idx] if pre_idx is not None and pre_idx < len(parts) else ""
+        post_raw = parts[post_idx] if post_idx is not None and post_idx < len(parts) else ""
+        saved_raw = parts[saved_idx] if saved_idx is not None and saved_idx < len(parts) else ""
+        ratio = _safe_ratio(parts[ratio_idx])
+
+        entry = ratios_by_container.setdefault(cid, dict(_DEFAULT_DATA_REDUCTION_RATIOS))
+        if "techniques" not in entry:
+            entry["techniques"] = []
+        entry[technique_key] = ratio
+        entry["techniques"].append({
+            "key": technique_key,
+            "technique": _TECHNIQUE_LABELS.get(technique_key, technique_label),
+            "pre": pre_raw,
+            "post": post_raw,
+            "saved": saved_raw,
+            "ratio": ratio,
+            "pre_bytes": parse_size_to_bytes(pre_raw),
+            "post_bytes": parse_size_to_bytes(post_raw),
+            "saved_bytes": parse_size_to_bytes(saved_raw),
+        })
+
+    return ratios_by_container
+
+
+def default_data_reduction_ratios() -> dict:
+    return dict(_DEFAULT_DATA_REDUCTION_RATIOS)
+
+
+def get_container_data_reduction_ratios(ratios_map: dict, container_id) -> dict:
+    """Return ratios for a container, defaulting missing/invalid values to 1.0."""
+    raw = (ratios_map or {}).get(str(container_id)) if ratios_map else None
+    if not isinstance(raw, dict):
+        return default_data_reduction_ratios()
+    out = default_data_reduction_ratios()
+    for key in out:
+        out[key] = _safe_ratio(raw.get(key, 1.0))
+    return out
+
+
+def get_container_data_reduction_techniques(ratios_map: dict, container_id) -> list:
+    """Return full technique rows for inspector display."""
+    raw = (ratios_map or {}).get(str(container_id)) if ratios_map else None
+    if not isinstance(raw, dict):
+        return []
+    techniques = raw.get("techniques")
+    if isinstance(techniques, list) and techniques:
+        return techniques
+    # Fallback: synthesize rows from ratios only.
+    rows = []
+    for key, label in _TECHNIQUE_LABELS.items():
+        rows.append({
+            "key": key,
+            "technique": label,
+            "pre": "n/a",
+            "post": "n/a",
+            "saved": "n/a",
+            "ratio": _safe_ratio(raw.get(key, 1.0)),
+            "pre_bytes": 0,
+            "post_bytes": 0,
+            "saved_bytes": 0,
+        })
+    return rows
+
+
 def parse_curator_garbage_report(garbage_log: str) -> dict:
     """Parse ===CURATOR_GARBAGE_START=== into per-container partial extents and garbage bytes.
 
@@ -251,106 +429,6 @@ def parse_curator_garbage_report(garbage_log: str) -> dict:
             "total_garbage_wo_peg_bytes": int(garbage_bytes),
         }
     return garbage_map
-
-
-DEFAULT_DATA_REDUCTION_RATIOS = {
-    "clone": 1.0,
-    "snapshot": 1.0,
-    "dedup": 1.0,
-    "compression": 1.0,
-    "erasureCoding": 1.0,
-}
-
-_DATA_REDUCTION_TECHNIQUE_KEYS = {
-    "clone": "clone",
-    "snapshot": "snapshot",
-    "dedup": "dedup",
-    "compression": "compression",
-    "erasure coding": "erasureCoding",
-}
-
-
-def default_data_reduction_ratios() -> dict:
-    """Return a fresh copy of the all-1.0 fallback ratio set."""
-    return dict(DEFAULT_DATA_REDUCTION_RATIOS)
-
-
-def _normalize_container_data_reduction_ratios(raw_ratios: dict) -> dict:
-    """If any required ratio is missing/<=0/NaN, return all 1.0 for the container."""
-    required = ("clone", "snapshot", "dedup", "compression", "erasureCoding")
-    if any(k not in raw_ratios for k in required):
-        return default_data_reduction_ratios()
-    normalized = {}
-    for key in required:
-        try:
-            value = float(raw_ratios[key])
-        except (TypeError, ValueError):
-            return default_data_reduction_ratios()
-        if math.isnan(value) or value <= 0:
-            return default_data_reduction_ratios()
-        normalized[key] = value
-    return normalized
-
-
-def parse_curator_data_reduction_report(report_log: str) -> dict:
-    """Parse === CURATOR_DATA_REDUCTION_REPORT === first ASCII table into per-container ratios.
-
-    Returns dataReductionRatios[container_id] with clone/snapshot/dedup/compression/erasureCoding.
-    Only the first Technique table is read (stops before Compression Technique table).
-    Missing/<=0/NaN for any ratio on a container → all 1.0 for that container.
-    """
-    ratios_by_container = {}
-    if not report_log:
-        return ratios_by_container
-
-    in_first_table = False
-    raw_by_cid = {}
-
-    for line in report_log.splitlines():
-        stripped = line.strip()
-        if "|" not in stripped or stripped.startswith("+"):
-            continue
-        parts = [p.strip() for p in stripped.split("|") if p.strip()]
-        if not parts:
-            continue
-
-        joined = " ".join(parts).lower()
-        # Second table (per-algorithm compression) — stop after first Technique table.
-        if "compression technique" in joined:
-            break
-        if "container" in joined and "technique" in joined and "ratio" in joined:
-            in_first_table = True
-            continue
-        if not in_first_table:
-            continue
-        if not parts[0].isdigit():
-            continue
-
-        cid = str(parts[0])
-        technique = parts[1] if len(parts) > 1 else ""
-        ratio_key = _DATA_REDUCTION_TECHNIQUE_KEYS.get(technique.lower().strip())
-        if not ratio_key:
-            continue
-        ratio_str = parts[-1] if len(parts) >= 6 else ""
-        try:
-            ratio_val = float(ratio_str)
-        except (TypeError, ValueError):
-            ratio_val = float("nan")
-        raw_by_cid.setdefault(cid, {})[ratio_key] = ratio_val
-
-    for cid, raw_ratios in raw_by_cid.items():
-        ratios_by_container[cid] = _normalize_container_data_reduction_ratios(raw_ratios)
-    return ratios_by_container
-
-
-def get_data_reduction_ratios(ratios_map: dict, container_id) -> dict:
-    """Lookup ratios for a container; missing containers get all 1.0."""
-    if not ratios_map:
-        return default_data_reduction_ratios()
-    found = ratios_map.get(str(container_id))
-    if not found:
-        return default_data_reduction_ratios()
-    return dict(found)
 
 
 def parse_ncli_vms(ncli_vm_log: str) -> dict:
@@ -502,15 +580,11 @@ def parse_ncli_containers_detailed(ncli_ctr_log: str) -> list:
         used_phys = _extract(r'Used Space \(Physical\)\s*:\s*([^\n]+)')
         free_phys = _extract(r'Free Space \(Physical\)\s*:\s*([^\n]+)')
         max_phys = _extract(r'Max Capacity \(Physical\)\s*:\s*([^\n]+)')
+        used_by_others = _extract(r'Used by others \(Physical\)\s*:\s*([^\n]+)')
         explicit_res_logical = _extract(r'Explicit Res\. \(Logical\)\s*:\s*([^\n]+)')
         thick_logical = _extract(r'Thick Prov\. \(Logical\)\s*:\s*([^\n]+)')
         rf = _extract(r'Replication Factor\s*:\s*([^\n]+)')
-        try:
-            rf_int = int(str(rf).strip()) if str(rf).strip() else 2
-            if rf_int <= 0:
-                rf_int = 2
-        except Exception:
-            rf_int = 2
+        oplog_rf = _extract(r'Oplog Replication Factor\s*:\s*([^\n]+)')
 
         # Prefer explicit "(x bytes)" value where available.
         def _bytes_from_field(field_val: str):
@@ -529,15 +603,32 @@ def parse_ncli_containers_detailed(ncli_ctr_log: str) -> list:
             "free_space_physical": free_phys,
             "used_space_physical": used_phys,
             "max_capacity_physical": max_phys,
+            "used_by_others_physical": used_by_others,
             "explicit_res_logical": explicit_res_logical,
             "thick_prov_logical": thick_logical,
-            "replication_factor": rf_int,
+            "replication_factor": rf,
+            "oplog_replication_factor": oplog_rf,
+            "nfs_whitelist_inherited": _extract(r'NFS Whitelist Inherited\s*:\s*([^\n]+)'),
+            "container_nfs_whitelist": _extract(r'Container NFS Whitelist\s*:\s*([^\n]*)'),
+            "vstore_names": _extract(r'VStore Name\(s\)\s*:\s*([^\n]+)'),
+            "random_io_pri_order": _extract(r'Random I/O Pri Order\s*:\s*([^\n]+)'),
+            "sequential_io_pri_order": _extract(r'Sequential I/O Pri Order\s*:\s*([^\n]+)'),
+            "compression_delay": _extract(r'Compression Delay\s*:\s*([^\n]+)'),
+            "fingerprint_on_write": _extract(r'Fingerprint On Write\s*:\s*([^\n]+)'),
+            "on_disk_dedup": _extract(r'On-Disk Dedup\s*:\s*([^\n]+)'),
+            "erasure_code": _extract(r'Erasure Code\s*:\s*([^\n]+)'),
+            "placement_policy_name": _extract(r'Placement Policy Name\s*:\s*([^\n]+)'),
+            "software_encryption": _extract(r'Software Encryption\s*:\s*([^\n]+)'),
             "free_space_physical_bytes": _bytes_from_field(free_phys),
             "used_space_physical_bytes": _bytes_from_field(used_phys),
             "max_capacity_physical_bytes": _bytes_from_field(max_phys),
+            "used_by_others_physical_bytes": _bytes_from_field(used_by_others),
             "explicit_res_logical_bytes": _bytes_from_field(explicit_res_logical),
             "thick_prov_logical_bytes": _bytes_from_field(thick_logical),
         }
+        # Standalone Compression field only (not Compression Delay).
+        comp_m = re.search(r'^\s*Compression\s*:\s*([^\n]+)\s*$', b, re.IGNORECASE | re.MULTILINE)
+        c["compression"] = comp_m.group(1).strip() if comp_m else ""
         if c["name"]:
             containers.append(c)
     return containers

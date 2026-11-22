@@ -143,7 +143,7 @@ ncli_ctr = run_cmd("ncli container ls", timeout_sec=90)
 ncli_vm = run_cmd("ncli vm ls", timeout_sec=120)
 ncli_vg = run_cmd("ncli volume-group ls", timeout_sec=120)
 ncli_sp = run_cmd("ncli storagepool ls", timeout_sec=60)
-vdisk_cfg = run_binary("vdisk_config_printer", timeout_sec=120)
+vdisk_cfg = run_binary("vdisk_config_printer -skip_shell_vdisks", timeout_sec=120)
 collector_timing["core_query_sec"] = round(time.time() - t0, 3)
 
 emit_progress(2, "Preparing container metadata for batching...")
@@ -221,11 +221,11 @@ print("===CURATOR_CHAIN_USAGE_START===")
 print(curator_chain_out)
 print("===CURATOR_GARBAGE_START===")
 print(curator_garbage_out)
-print("=== CURATOR_DATA_REDUCTION_REPORT ===")
+print("===CURATOR_DATA_REDUCTION_START===")
 print(curator_data_reduction_out)
 print("===COLLECTOR_TIMING_START===")
 print(json.dumps(collector_timing))
-emit_progress(9, "DONE: live CVM scan complete.")
+emit_progress(8, "DONE: live CVM scan complete.")
 print("===COLLECTOR_OUTPUT_COMPLETE===")
 sys.stdout.flush()
 """
@@ -308,7 +308,7 @@ sys.stdout.flush()
                 "===CURATOR_START===",
                 "===CURATOR_CHAIN_USAGE_START===",
                 "===CURATOR_GARBAGE_START===",
-                "=== CURATOR_DATA_REDUCTION_REPORT ===",
+                "===CURATOR_DATA_REDUCTION_START===",
                 "===COLLECTOR_TIMING_START===",
                 "===COLLECTOR_OUTPUT_COMPLETE===",
             ]

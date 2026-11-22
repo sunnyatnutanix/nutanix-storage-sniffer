@@ -19,7 +19,8 @@ from app.parser import (
     parse_curator_chain_usage,
     parse_curator_garbage_report,
     parse_curator_data_reduction_report,
-    get_data_reduction_ratios,
+    get_container_data_reduction_ratios,
+    get_container_data_reduction_techniques,
     parse_ncli_vms,
     parse_ncli_volume_groups,
     parse_ncli_storage_pool,
@@ -200,80 +201,17 @@ def format_bytes(bytes_val: int) -> str:
     else: return f"{val / (1024**4):.2f} TiB"
 
 
-def format_signed_bytes(bytes_val: int) -> str:
-    """Format bytes that may be negative (Base Share bug cases)."""
-    n = int(bytes_val or 0)
-    if n < 0:
-        return f"-{format_bytes(-n)}"
-    return format_bytes(n)
-
-
 def is_live_vdisk(vd) -> bool:
     """Live = not Immutable/ImmutableSnapshot and not in recycle bin."""
     if vd is None:
         return False
     if hasattr(vd, "is_snapshot") or hasattr(vd, "is_in_recycle_bin"):
         return (not bool(getattr(vd, "is_snapshot", False))
-                and not bool(getattr(vd, "is_in_recycle_bin", False))
-                and not bool(getattr(vd, "is_to_remove", False)))
+                and not bool(getattr(vd, "is_in_recycle_bin", False)))
     if isinstance(vd, dict):
         mut = str(vd.get("mutability_state", "") or "")
-        return (
-            ("Immutable" not in mut)
-            and not bool(vd.get("in_recycle_bin", False))
-            and not bool(vd.get("to_remove", False))
-            and not bool(vd.get("is_snapshot", False))
-            and not bool(vd.get("is_in_recycle_bin", False))
-            and not bool(vd.get("is_to_remove", False))
-        )
+        return ("Immutable" not in mut) and not bool(vd.get("in_recycle_bin", False))
     return False
-
-
-def is_immutable_snapshot_vdisk(vd) -> bool:
-    """True for Immutable / ImmutableSnapshot vdisks (not recycle/pending)."""
-    if vd is None:
-        return False
-    if hasattr(vd, "is_snapshot"):
-        return bool(getattr(vd, "is_snapshot", False)) and not bool(
-            getattr(vd, "is_in_recycle_bin", False)
-        )
-    if isinstance(vd, dict):
-        if bool(vd.get("in_recycle_bin", False)) or bool(vd.get("is_in_recycle_bin", False)):
-            return False
-        if bool(vd.get("is_snapshot", False)):
-            return True
-        return "Immutable" in str(vd.get("mutability_state", "") or "")
-    return False
-
-
-def normalize_replication_factor(raw_rf) -> int:
-    try:
-        rf = int(str(raw_rf if raw_rf is not None else "2").strip())
-        if rf <= 0:
-            return 2
-        return rf
-    except Exception:
-        return 2
-
-
-def normalize_compression_ratio(raw_ratio) -> float:
-    try:
-        ratio = float(raw_ratio)
-    except (TypeError, ValueError):
-        return 1.0
-    if ratio != ratio or ratio <= 0:  # NaN or non-positive
-        return 1.0
-    return ratio
-
-
-def physical_shared_storage_bytes(logical_shared_clone: int, replication_factor: int, compression_ratio: float) -> int:
-    """Physical Shared Storage = (max logical_shared_clone * RF) / compression."""
-    clone = int(logical_shared_clone or 0)
-    if clone <= 0:
-        return 0
-    rf = normalize_replication_factor(replication_factor)
-    compression = normalize_compression_ratio(compression_ratio)
-    return int((clone * rf) / compression)
 
 
 def compute_base_share(
@@ -285,68 +223,60 @@ def compute_base_share(
     replication_factor: int = 2,
     compression_ratio: float = 1.0,
 ) -> dict:
-    """Base Share = ((logical_exclusive + logical_shared_clone) * RF / compression) - (live + same-chain snap physical).
-
-    Negative values are preserved and flagged as base_share_bug (do not clamp).
-    Physical bytes come from curator get_vdisk_usage exclusive.
-    """
-    stats = chain_usage_map.get(str(chain_id), {}) or {}
+    """Base Share = (logical_exclusive * RF / compression) - (live + snapshot). Emit only when > 0."""
+    stats = chain_usage_map.get(chain_id, {}) or {}
     logical_exclusive = int(stats.get("logical_exclusive", 0) or 0)
-    logical_clone = int(stats.get("logical_shared_clone", 0) or 0)
-    logical_live = int(stats.get("logical_live", 0) or 0)
-    rf = normalize_replication_factor(replication_factor)
-    compression = normalize_compression_ratio(compression_ratio)
-    vids = [str(v) for v in (chain_vdisk_ids or [])]
+    logical_shared_clone = int(stats.get("logical_shared_clone", 0) or 0)
+    vids = list(chain_vdisk_ids or [])
+    live_bytes = 0
+    snapshot_bytes = 0
+    for vd_id in vids:
+        vid = str(vd_id)
+        excl = int(usage_map.get(vid, 0) or 0)
+        vnode = (vdisk_lookup or {}).get(vid)
+        if vnode is not None and bool(getattr(vnode, "is_snapshot", False)):
+            snapshot_bytes += excl
+        elif vnode is not None and bool(getattr(vnode, "is_in_recycle_bin", False)):
+            continue
+        else:
+            live_bytes += excl
 
-    live_vids = []
-    snap_vids = []
-    live_physical = 0
-    snap_physical = 0
-    for vid in vids:
-        vd = (vdisk_lookup or {}).get(str(vid))
-        exclusive = int(usage_map.get(str(vid), 0) or 0)
-        if is_live_vdisk(vd):
-            live_vids.append(str(vid))
-            live_physical += exclusive
-        elif is_immutable_snapshot_vdisk(vd):
-            snap_vids.append(str(vid))
-            snap_physical += exclusive
+    try:
+        rf = int(replication_factor)
+        if rf <= 0:
+            rf = 2
+    except Exception:
+        rf = 2
+    try:
+        compression = float(compression_ratio)
+        if compression != compression or compression <= 0:
+            compression = 1.0
+    except Exception:
+        compression = 1.0
 
-    converted = int(((logical_exclusive + logical_clone) * rf) / compression)
-    live_snap_physical = int(live_physical + snap_physical)
-    base_share = int(converted - live_snap_physical)
-    base_share_bug = base_share < 0
+    scaled_exclusive = (logical_exclusive * rf) / compression
+    raw_base_share = scaled_exclusive - (live_bytes + snapshot_bytes)
+    base_share = int(max(0, raw_base_share))
     terms = {
         "logical_exclusive": logical_exclusive,
-        "logical_shared_clone": logical_clone,
-        "logical_live": logical_live,
+        "logical_shared_clone": logical_shared_clone,
         "replication_factor": rf,
         "compression_ratio": compression,
-        "converted_physical": converted,
-        "live_physical": int(live_physical),
-        "same_chain_snapshot_physical": int(snap_physical),
-        "live_and_snapshot_physical": live_snap_physical,
+        "live_bytes": int(live_bytes),
+        "snapshot_bytes": int(snapshot_bytes),
+        "scaled_exclusive_bytes": int(scaled_exclusive),
+        "raw_base_share": int(raw_base_share),
         "base_share": base_share,
     }
+    source = "logical_exclusive_x_rf_div_compression_minus_live_snap"
+    if base_share <= 0:
+        source = "skipped_non_positive" if raw_base_share <= 0 else source
     return {
-        "logical_exclusive": logical_exclusive,
-        "logical_shared_clone": logical_clone,
-        "logical_live": logical_live,
+        "base_share": base_share,
+        "terms": terms,
+        "source": source,
         "replication_factor": rf,
         "compression_ratio": compression,
-        "live_vdisk_ids": live_vids,
-        "snapshot_vdisk_ids": snap_vids,
-        "live_physical": int(live_physical),
-        "same_chain_snapshot_physical": int(snap_physical),
-        "base_share": base_share,
-        "base_share_bug": base_share_bug,
-        "terms": terms,
-        "source": "exclusive_plus_clone_x_rf_div_compression_minus_live_snap_physical",
-        "warning": (
-            "Base Share is negative — formula bug or incomplete accounting; value is not clamped."
-            if base_share_bug
-            else None
-        ),
     }
 
 
@@ -355,52 +285,30 @@ def build_base_share_leaf(
     chain_vdisk_ids: list,
     computed: dict,
     container_name: str = None,
-    mapped_entity_name: str = None,
 ) -> dict:
     base_share = int(computed.get("base_share", 0) or 0)
-    base_share_bug = bool(computed.get("base_share_bug", False))
-    layout_bytes = abs(base_share) if base_share != 0 else 1
     return {
-        "name": f"Base Share {chain_id}",
+        "name": str(chain_id),
         "chain_id": str(chain_id),
         "vdisk_id": None,
         "vdisk_ids": list(chain_vdisk_ids or []),
-        "live_vdisk_ids": list(computed.get("live_vdisk_ids") or []),
-        "snapshot_vdisk_ids": list(computed.get("snapshot_vdisk_ids") or []),
         "is_base_share_block": True,
-        "base_share_bug": base_share_bug,
-        "value": layout_bytes,
+        "value": base_share if base_share > 0 else 1,
         "real_bytes": base_share,
-        "formatted_size": format_signed_bytes(base_share),
+        "formatted_size": format_bytes(base_share),
         "base_share_formula_source": computed.get("source"),
         "base_share_formula_terms": computed.get("terms", {}),
-        "base_share_warning": computed.get("warning"),
         "replication_factor": computed.get("replication_factor"),
         "compression_ratio": computed.get("compression_ratio"),
         "container_name": container_name,
-        "mapped_entity_name": mapped_entity_name,
-        "classification_reason": "base_share_bug" if base_share_bug else "base_share",
     }
-
-
-def prefer_live_entity_name(existing: str, candidate: str) -> str:
-    """Prefer VM over VG when multiple lives claim a chain; else stable lexical min."""
-    if not existing:
-        return candidate
-    if not candidate:
-        return existing
-    if existing.startswith("VG:") and candidate.startswith("VM:"):
-        return candidate
-    if existing.startswith("VM:") and candidate.startswith("VG:"):
-        return existing
-    return existing if existing <= candidate else candidate
 
 def extract_log_sections(raw_output: str) -> dict:
     headers = [
         "===VDISK_CFG_START===", "===NCLI_VM_START===", "===NCLI_VG_START===",
         "===NCLI_SP_START===", "===NCLI_CTR_START===", "===SNAPSHOT_TREE_START===",
         "===SNAPSHOT_TREE_CHAIN_IDS_START===", "===CURATOR_START===", "===CURATOR_CHAIN_USAGE_START===",
-        "===CURATOR_GARBAGE_START===", "=== CURATOR_DATA_REDUCTION_REPORT ===",
+        "===CURATOR_GARBAGE_START===", "===CURATOR_DATA_REDUCTION_START===",
         "===NFS_LS_START===", "===COLLECTOR_TIMING_START===",
     ]
     sections = {h: "" for h in headers}
@@ -481,9 +389,6 @@ def process_container_centric_logs(sections: dict):
     nfs_detailed_map = parse_nfs_ls_sections_detailed(nfs_raw_section)
     curator_usage_map = parse_curator_usage(sections.get("===CURATOR_START===", ""))
     chain_usage_map = parse_curator_chain_usage(sections.get("===CURATOR_CHAIN_USAGE_START===", ""))
-    data_reduction_ratios = parse_curator_data_reduction_report(
-        sections.get("=== CURATOR_DATA_REDUCTION_REPORT ===", "")
-    )
     vdisk_by_nfs = parse_vdisk_map_by_nfs(vdisks)
     valid_nfs_names = {str(vd.get("nfs_file_name")).strip() for vd in vdisks if vd.get("nfs_file_name")}
     sp_info = parse_ncli_storage_pool(sections.get("===NCLI_SP_START===", ""))
@@ -578,15 +483,14 @@ def process_container_centric_logs(sections: dict):
         chain_vdisk_ids = chain_to_vdisk_ids.get(chain_id, [])
         exclusive_sum = sum(int(curator_usage_map.get(str(vd_id), 0) or 0) for vd_id in chain_vdisk_ids)
         if logical_clone > 0:
-            # Physical conversion applied when emitting Shared Storage nodes (RF + compression).
             shared_bytes = logical_clone
-            source = "logical_shared_clone_pending_physical"
+            source = "curator_logical_shared_clone"
         elif len(chain_vdisk_ids) <= 1:
             shared_bytes = 0
             source = "single_vdisk_zero_clone_no_shared"
         else:
             shared_bytes = 0
-            source = "zero_logical_shared_clone"
+            source = "zero_clone_no_shared"
         payload = {
             "shared_bytes": int(shared_bytes),
             "source": source,
@@ -842,8 +746,6 @@ def process_container_centric_logs(sections: dict):
             node["is_in_recycle_bin"] = is_in_recycle_bin
             if is_in_recycle_bin:
                 mapped_entity = "Recycle Bin"
-            elif is_to_remove:
-                mapped_entity = "Pending Deletion (to_remove)"
             elif is_snapshot:
                 mapped_entity = "Snapshots"
             elif mapped_vm:
@@ -860,8 +762,6 @@ def process_container_centric_logs(sections: dict):
                 node["classification_reason"] = "snapshot"
             elif mapped_entity == "Recycle Bin":
                 node["classification_reason"] = "recycle_bin"
-            elif mapped_entity == "Pending Deletion (to_remove)":
-                node["classification_reason"] = "pending_deletion"
             else:
                 node["classification_reason"] = node.get("classification_reason", "vdisk")
             node["mapped_vm_name"] = mapped_vm
@@ -1035,85 +935,13 @@ def process_container_centric_logs(sections: dict):
                 continue
             candidate_root_id = str(candidate_info.get("synthetic_root_id"))
             shared_root_nodes[candidate_root_id] = candidate_info
-
-        # Attach same-chain snapshots under VM/VG; leave Snapshots group unmapped-only.
-        chain_live_entity = {}
-        for gname, gnodes in list(entity_groups.items()):
-            if not (gname.startswith("VM:") or gname.startswith("VG:")):
-                continue
-            for n in gnodes:
-                if is_live_vdisk(n) and n.get("chain_id"):
-                    cid = str(n.get("chain_id"))
-                    chain_live_entity[cid] = prefer_live_entity_name(chain_live_entity.get(cid), gname)
-        snap_nodes = list(entity_groups.get("Snapshots", []))
-        remaining_snaps = []
-        for n in snap_nodes:
-            cid = str(n.get("chain_id") or "").strip()
-            owner = chain_live_entity.get(cid)
-            if owner:
-                n["mapped_entity_name"] = owner
-                n["classification_reason"] = "same_chain_snapshot_under_live_entity"
-                entity_groups.setdefault(owner, []).append(n)
-            else:
-                remaining_snaps.append(n)
-        if remaining_snaps:
-            entity_groups["Snapshots"] = remaining_snaps
-        elif "Snapshots" in entity_groups:
-            del entity_groups["Snapshots"]
-
-        container_ratios = get_data_reduction_ratios(data_reduction_ratios, c.get("id_short"))
-        container_compression = normalize_compression_ratio(container_ratios.get("compression"))
-
-        # Base Share per live chain under each VM/VG folder.
-        for gname, gnodes in list(entity_groups.items()):
-            if not (gname.startswith("VM:") or gname.startswith("VG:")):
-                continue
-            live_chains = sorted({
-                str(n.get("chain_id"))
-                for n in gnodes
-                if is_live_vdisk(n) and n.get("chain_id")
-            })
-            for cid in live_chains:
-                chain_vids = chain_to_vdisk_ids.get(cid, [])
-                computed = compute_base_share(
-                    cid,
-                    chain_vids,
-                    chain_usage_map,
-                    curator_usage_map,
-                    vdisk_lookup=vdisk_by_id,
-                    replication_factor=replication_factor,
-                    compression_ratio=container_compression,
-                )
-                gnodes.append(
-                    build_base_share_leaf(
-                        cid, chain_vids, computed, c_name, mapped_entity_name=gname
-                    )
-                )
-            entity_groups[gname] = gnodes
-
-        def _entity_child_sort_key(x):
-            if x.get("is_base_share_block"):
-                kind = 2
-            elif x.get("is_snapshot") or ("Immutable" in str(x.get("mutability_state", "") or "")):
-                kind = 1
-            else:
-                kind = 0
-            return (kind, -abs(int(x.get("real_bytes", 0) or 0)), str(x.get("name", "")))
-
         for group_nodes in entity_groups.values():
-            group_nodes.sort(key=_entity_child_sort_key)
+            group_nodes.sort(key=lambda x: x.get("real_bytes", 0), reverse=True)
 
         shared_storage_nodes = []
         for pvid, info in shared_root_nodes.items():
             max_curator_shared_est = int(info.get("max_curator_shared_estimated_bytes", 0))
-            logical_clone = int((info.get("shared_formula_terms") or {}).get("logical_shared_clone", 0) or 0)
-            if logical_clone <= 0:
-                logical_clone = int(info.get("max_primary_shared_bytes", 0) or 0)
-            primary_shared = physical_shared_storage_bytes(
-                logical_clone, replication_factor, container_compression
-            )
-            if primary_shared <= 0:
-                continue
+            primary_shared = int(info.get("max_primary_shared_bytes", 0))
             is_dummy_root = bool(info.get("is_dummy_lineage_root"))
             parent_vd = {} if is_dummy_root else vdisk_by_id.get(pvid, {})
             parent_container_id = parent_vd.get("container_id", c.get("id_short"))
@@ -1122,17 +950,6 @@ def process_container_centric_logs(sections: dict):
             anchor_vdisk_id = str(info.get("anchor_vdisk_id") or "")
             node_name = f"Lineage Root VDisk-Chain-{root_chain_id}" if is_dummy_root else f"Lineage Root VDisk-{pvid}"
             node_vdisk_id = anchor_vdisk_id if is_dummy_root else pvid
-            formula_terms = dict(info.get("shared_formula_terms") or {})
-            formula_terms.update({
-                "logical_shared_clone": logical_clone,
-                "family_max_logical_shared_clone": logical_clone,
-                "replication_factor": replication_factor,
-                "compression_ratio": container_compression,
-                "physical_shared_storage": primary_shared,
-                "logical_shared_storage": logical_clone,
-                "physical_formula": "(family_max_logical_shared_clone × RF) / compression",
-                "logical_formula": "family_max_logical_shared_clone",
-            })
             shared_storage_nodes.append({
                 **parent_vd,
                 "name": node_name,
@@ -1144,21 +961,13 @@ def process_container_centric_logs(sections: dict):
                 "lineage_role": ("root" if is_dummy_root else lineage_role(pvid)),
                 "value": primary_shared if primary_shared > 0 else 1,
                 "real_bytes": primary_shared,
-                "display_source": "logical_shared_clone_x_rf_div_compression",
+                "display_source": str(info.get("shared_formula_source") or "curator_chain_x2"),
                 "shared_storage_bytes": primary_shared,
-                "logical_shared_storage_bytes": logical_clone,
-                "physical_shared_storage_bytes": primary_shared,
-                "shared_clone_usage_bytes": logical_clone,
                 "shared_storage_curator_estimated_bytes": max_curator_shared_est,
-                "shared_storage_mode": "physical",
-                "shared_formula_source": "logical_shared_clone_x_rf_div_compression",
-                "shared_formula_terms": formula_terms,
-                "replication_factor": replication_factor,
-                "compression_ratio": container_compression,
+                "shared_formula_source": info.get("shared_formula_source"),
+                "shared_formula_terms": info.get("shared_formula_terms", {}),
                 "formatted_size": format_bytes(primary_shared),
                 "formatted_shared_storage": format_bytes(primary_shared),
-                "formatted_logical_shared_storage": format_bytes(logical_clone),
-                "formatted_physical_shared_storage": format_bytes(primary_shared),
                 "formatted_inherited_usage": format_bytes(max_curator_shared_est),
                 "inherited_usage_bytes": max_curator_shared_est,
                 "formatted_shared_storage_curator_estimated": format_bytes(max_curator_shared_est),
@@ -1240,14 +1049,12 @@ def process_container_centric_logs(sections: dict):
         shared_storage_total = sum(n.get("real_bytes", 0) for n in shared_storage_nodes)
 
         container_children = []
-        c_total = 0
         for group_name, group_nodes in entity_groups.items():
             group_total = sum(int(v.get("real_bytes", 0) or 0) for v in group_nodes)
-            c_total += group_total
             container_children.append({
                 "name": group_name,
                 "aggregate_exclusive_bytes": group_total,
-                "formatted_size": format_signed_bytes(group_total),
+                "formatted_size": format_bytes(group_total),
                 "children": group_nodes
             })
         explicit_res_bytes = int(c.get("explicit_res_logical_bytes", 0) or 0)
@@ -1262,7 +1069,7 @@ def process_container_centric_logs(sections: dict):
 
         # Container reservation residual:
         # Explicit Reserved(Logical)*ReplicationFactor minus all other consumers in the container.
-        # Includes live/snapshot exclusive + Base Share under VM/VG folders.
+        # Thick provisioned vdisks are already included in c_total at vdisk level.
         other_container_total = c_total + shared_storage_total
         explicit_residual_bytes = explicit_res_scaled_bytes - other_container_total
         if explicit_residual_bytes > 0:
@@ -1312,9 +1119,6 @@ def process_container_centric_logs(sections: dict):
             "thick_prov_logical": c.get("thick_prov_logical"),
             "thick_prov_logical_bytes": c.get("thick_prov_logical_bytes", 0),
             "replication_factor": replication_factor,
-            "dataReductionRatios": get_data_reduction_ratios(
-                data_reduction_ratios, c.get("id_short")
-            ),
             "children": container_children
         }
         container_nodes.append(container_node)
@@ -1328,7 +1132,6 @@ def process_container_centric_logs(sections: dict):
     return {
         "status": "success",
         "collector_timing": collector_timing,
-        "dataReductionRatios": data_reduction_ratios,
         "tree": {
             "name": f"Storage Pool: {sp_info.get('name', 'Nutanix_SP')}",
             "formatted_size": format_bytes(sp_capacity),
@@ -1415,8 +1218,8 @@ def process_container_chain_graph_logs(sections: dict):
     usage_map = parse_curator_usage(sections.get("===CURATOR_START===", ""))
     chain_usage_map = parse_curator_chain_usage(sections.get("===CURATOR_CHAIN_USAGE_START===", ""))
     garbage_map = parse_curator_garbage_report(sections.get("===CURATOR_GARBAGE_START===", ""))
-    data_reduction_ratios = parse_curator_data_reduction_report(
-        sections.get("=== CURATOR_DATA_REDUCTION_REPORT ===", "")
+    data_reduction_map = parse_curator_data_reduction_report(
+        sections.get("===CURATOR_DATA_REDUCTION_START===", "")
     )
     sp_info = parse_ncli_storage_pool(sections.get("===NCLI_SP_START===", ""))
 
@@ -1450,29 +1253,42 @@ def process_container_chain_graph_logs(sections: dict):
             if vid not in chain_to_vdisk_ids[cid]:
                 chain_to_vdisk_ids[cid].append(vid)
 
+    # chain_id → lineage_id from parsed vdisk lineage_id (prefer live, non-recycle).
+    chain_to_lineage_id = {}
+    chain_lineage_rank = {}
+    for vd in vdisks:
+        cid = str(vd.get("chain_id") or "").strip()
+        lid = str(vd.get("lineage_id") or "").strip()
+        if not cid or not lid:
+            continue
+        is_snapshot = "Immutable" in str(vd.get("mutability_state", ""))
+        is_recycle = bool(vd.get("in_recycle_bin", False))
+        rank = 2 if (not is_snapshot and not is_recycle) else 1
+        prev_rank = int(chain_lineage_rank.get(cid, 0) or 0)
+        if rank > prev_rank or cid not in chain_to_lineage_id:
+            chain_to_lineage_id[cid] = lid
+            chain_lineage_rank[cid] = rank
+
     def compute_chain_shared_usage(chain_id: str, chain_vdisk_ids: list):
-        """Collect chain clone stats. Physical Shared Storage is applied later with container RF/compression."""
+        """Compute shared usage for one chain. Caller applies family-level preconditions."""
         stats = chain_usage_map.get(chain_id, {})
         logical_live = int(stats.get("logical_live", 0) or 0)
         logical_clone = int(stats.get("logical_shared_clone", 0) or 0)
-        logical_exclusive = int(stats.get("logical_exclusive", 0) or 0)
         logical_exclusive_snapshot = int(stats.get("logical_exclusive_snapshot", 0) or 0)
         physical_peg = int(stats.get("physical_peg", 0) or 0)
         exclusive_sum = sum(int(usage_map.get(str(vd_id), 0) or 0) for vd_id in chain_vdisk_ids)
         if logical_clone > 0:
-            # Placeholder ranking key = logical clone; Physical conversion happens at emit time.
             shared_bytes = logical_clone
-            source = "logical_shared_clone_pending_physical"
+            source = "curator_logical_shared_clone"
         elif len(chain_vdisk_ids) <= 1:
             shared_bytes = 0
             source = "single_vdisk_zero_clone_no_shared"
         else:
             shared_bytes = 0
-            source = "zero_logical_shared_clone"
+            source = "zero_clone_no_shared"
         return {
             "logical_live": logical_live,
             "logical_shared_clone": logical_clone,
-            "logical_exclusive": logical_exclusive,
             "logical_exclusive_snapshot": logical_exclusive_snapshot,
             "physical_peg": physical_peg,
             "exclusive_sum": exclusive_sum,
@@ -1489,10 +1305,14 @@ def process_container_chain_graph_logs(sections: dict):
             return False
         return all(bool(vdisk_by_id.get(str(vid), {}).get("to_remove", False)) for vid in family_vids)
 
-    # Build chain nodes first; shared usage is filled after chain-tree family checks.
+    # Build chain nodes from configure-printer chains ∪ every curator chain-usage row.
     chain_nodes = {}
-    for chain_id, chain_vdisk_ids in chain_to_vdisk_ids.items():
-        stats = chain_usage_map.get(chain_id, {})
+    all_chain_ids = set(chain_to_vdisk_ids.keys()) | {
+        str(cid).strip() for cid in (chain_usage_map or {}).keys() if str(cid).strip()
+    }
+    for chain_id in sorted(all_chain_ids):
+        chain_vdisk_ids = list(chain_to_vdisk_ids.get(chain_id, []))
+        stats = chain_usage_map.get(chain_id, {}) or {}
         chain_nodes[chain_id] = ChainNode(
             chain_id=chain_id,
             vdisk_ids=list(chain_vdisk_ids),
@@ -1556,10 +1376,7 @@ def process_container_chain_graph_logs(sections: dict):
         entity_name = "VDisks"
         if is_in_recycle_bin:
             entity_type, entity_name = "recycle_bin", "Recycle Bin"
-        elif is_to_remove:
-            entity_type, entity_name = "pending_deletion", "Pending Deletion (to_remove)"
         elif is_snapshot:
-            # Provisional; reassigned below to VM/VG when same-chain live exists.
             entity_type, entity_name = "snapshot", "Snapshots"
         elif vm_name:
             entity_type, entity_name = "vm", f"VM: {vm_name}"
@@ -1583,57 +1400,88 @@ def process_container_chain_graph_logs(sections: dict):
             is_in_recycle_bin=is_in_recycle_bin,
         )
 
-    # Map each chain to the VM/VG that owns its live vdisk(s). Same-chain snapshots
-    # attach under that folder; Snapshots/Other groups keep unmapped disks only.
-    chain_live_entity = {}
+    # Remap immutable snapshots onto the VM/VG that owns a live disk in the same chain.
+    # to_remove disks still remap so they sit under the owner instead of a Pending folder.
+    chain_live_owner = {}
     for vnode in vdisk_nodes.values():
-        if vnode.is_snapshot or vnode.is_in_recycle_bin or vnode.is_to_remove:
+        if vnode.is_snapshot or vnode.is_in_recycle_bin:
             continue
         if not vnode.chain_id:
             continue
-        if vnode.entity_name.startswith("VM:") or vnode.entity_name.startswith("VG:"):
-            chain_live_entity[vnode.chain_id] = prefer_live_entity_name(
-                chain_live_entity.get(vnode.chain_id), vnode.entity_name
+        if vnode.vm_name:
+            chain_live_owner[vnode.chain_id] = ("vm", f"VM: {vnode.vm_name}", vnode.vm_name, vnode.vg_name)
+        elif vnode.vg_name:
+            chain_live_owner.setdefault(
+                vnode.chain_id,
+                ("vg", f"VG: {vnode.vg_name}", vnode.vm_name, vnode.vg_name),
             )
-
     for vnode in vdisk_nodes.values():
-        if not vnode.is_snapshot or vnode.is_in_recycle_bin or vnode.is_to_remove:
+        if not vnode.is_snapshot or vnode.is_in_recycle_bin:
             continue
-        owner = chain_live_entity.get(vnode.chain_id)
-        if owner:
-            vnode.entity_name = owner
-            vnode.entity_type = "vm" if owner.startswith("VM:") else "vg"
-            if owner.startswith("VM:"):
-                vnode.vm_name = owner[4:].strip() or vnode.vm_name
-            elif owner.startswith("VG:"):
-                vnode.vg_name = owner[4:].strip() or vnode.vg_name
+        owner = chain_live_owner.get(vnode.chain_id)
+        if not owner:
+            continue
+        entity_type, entity_name, owner_vm, owner_vg = owner
+        vnode.entity_type = entity_type
+        vnode.entity_name = entity_name
+        if owner_vm and not vnode.vm_name:
+            vnode.vm_name = owner_vm
+        if owner_vg and not vnode.vg_name:
+            vnode.vg_name = owner_vg
+
+    def _resolve_tree_lineage_id(tree_or_members) -> str:
+        if hasattr(tree_or_members, "member_chain_ids"):
+            root = str(getattr(tree_or_members, "root_chain_id", "") or "").strip()
+            members = list(getattr(tree_or_members, "member_chain_ids", []) or [])
         else:
-            vnode.entity_type = "snapshot"
-            vnode.entity_name = "Snapshots"
+            root = ""
+            members = list(tree_or_members or [])
+        if root:
+            lid = str(chain_to_lineage_id.get(root) or "").strip()
+            if lid:
+                return lid
+        for cid in members:
+            lid = str(chain_to_lineage_id.get(str(cid)) or "").strip()
+            if lid:
+                return lid
+        return ""
 
-    # Chain trees: root by chain_id where no parent chain exists.
-    roots = [cid for cid, node in chain_nodes.items() if not node.parent_chain_ids]
-    visited = set()
-    chain_trees = []
-    for root_chain_id in sorted(roots):
-        if root_chain_id in visited:
-            continue
-        stack = [root_chain_id]
-        members = []
-        while stack:
-            cid = stack.pop()
-            if cid in visited:
+    def _chain_parent_map_for_members(member_ids: list) -> dict:
+        member_set = {str(c).strip() for c in (member_ids or []) if str(c).strip()}
+        parent_by = {}
+        for cid in sorted(member_set):
+            node = chain_nodes.get(cid)
+            if not node:
                 continue
-            visited.add(cid)
-            members.append(cid)
-            stack.extend(sorted(chain_nodes[cid].child_chain_ids))
-        leaves = [cid for cid in members if len([c for c in chain_nodes[cid].child_chain_ids if c in members]) == 0]
+            parents = sorted(
+                p for p in (str(x).strip() for x in (node.parent_chain_ids or set()))
+                if p and p in member_set and p != cid
+            )
+            if parents:
+                parent_by[cid] = parents[0]
+        return parent_by
 
-        # Precondition: if every vdisk in this chain-tree family is to_remove,
-        # skip shared-usage calculation and move to the next family.
+    def _finalize_chain_tree(member_ids: list, *, family_merge_source=None, lineage_id=None) -> ChainTree:
+        members = sorted({str(c).strip() for c in (member_ids or []) if str(c).strip()})
+        lid = str(lineage_id or "").strip() or _resolve_tree_lineage_id(members)
+        if lid and lid in members:
+            root_chain_id = lid
+        else:
+            parent_map_tmp = _chain_parent_map_for_members(members)
+            orphan_roots = [c for c in members if c not in parent_map_tmp]
+            root_chain_id = (sorted(orphan_roots)[0] if orphan_roots else members[0]) if members else ""
+        member_set = set(members)
+        leaves = [
+            cid for cid in members
+            if len([c for c in (chain_nodes.get(cid, ChainNode(chain_id=cid)).child_chain_ids or set()) if c in member_set]) == 0
+        ]
+        parent_map = _chain_parent_map_for_members(members)
+
         if chain_tree_family_all_to_remove(members):
             for cid in members:
-                node = chain_nodes[cid]
+                node = chain_nodes.get(cid)
+                if not node:
+                    continue
                 node.shared_bytes = 0
                 node.shared_formula_source = "skipped_all_family_to_remove"
                 node.shared_formula_terms = {
@@ -1642,22 +1490,28 @@ def process_container_chain_graph_logs(sections: dict):
                     "physical_peg": int(node.physical_peg or 0),
                     "exclusive_sum": 0,
                 }
-            chain_trees.append(
-                ChainTree(
-                    chain_tree_id=f"chain-tree-{root_chain_id}",
-                    root_chain_id=root_chain_id,
-                    member_chain_ids=sorted(members),
-                    leaf_chain_ids=sorted(leaves),
-                    selected_shared_chain_id=None,
-                    selected_shared_bytes=0,
-                    leaf_candidates=[],
-                )
+            tree_id = (
+                f"chain-tree-lineage-{lid or root_chain_id}"
+                if family_merge_source and (lid or root_chain_id)
+                else f"chain-tree-{root_chain_id}"
             )
-            continue
+            return ChainTree(
+                chain_tree_id=tree_id,
+                root_chain_id=root_chain_id,
+                member_chain_ids=members,
+                leaf_chain_ids=sorted(leaves),
+                selected_shared_chain_id=None,
+                selected_shared_bytes=0,
+                leaf_candidates=[],
+                lineage_id=lid or None,
+                family_merge_source=family_merge_source,
+                chain_parent_by_id=parent_map,
+            )
 
-        # At least one vdisk in the family is not to_remove: calculate shared usage.
         for cid in members:
-            node = chain_nodes[cid]
+            node = chain_nodes.get(cid)
+            if not node:
+                continue
             computed = compute_chain_shared_usage(cid, list(node.vdisk_ids))
             node.logical_live = int(computed["logical_live"])
             node.logical_shared_clone = int(computed["logical_shared_clone"])
@@ -1668,12 +1522,13 @@ def process_container_chain_graph_logs(sections: dict):
             node.shared_formula_terms = {
                 "logical_live": int(computed["logical_live"]),
                 "logical_shared_clone": int(computed["logical_shared_clone"]),
-                "logical_exclusive": int(computed.get("logical_exclusive", 0) or 0),
                 "physical_peg": int(computed["physical_peg"]),
                 "exclusive_sum": int(computed["exclusive_sum"]),
             }
 
-        # Family Shared Storage key = max(logical_shared_clone) across all member chains.
+        root_stats = chain_usage_map.get(root_chain_id, {}) or {}
+        root_logical_clone = int(root_stats.get("logical_shared_clone", 0) or 0)
+        root_logical_exclusive = int(root_stats.get("logical_exclusive", 0) or 0)
         family_candidates = [
             {
                 "chain_id": cid,
@@ -1681,27 +1536,87 @@ def process_container_chain_graph_logs(sections: dict):
                 "shared_bytes": int(chain_nodes[cid].logical_shared_clone or 0),
             }
             for cid in members
+            if cid in chain_nodes
         ]
-        selected = (
-            max(family_candidates, key=lambda x: (x["logical_shared_clone"], x["chain_id"] or ""))
-            if family_candidates
-            else {"chain_id": None, "shared_bytes": 0, "logical_shared_clone": 0}
+        tree_id = (
+            f"chain-tree-lineage-{lid}"
+            if family_merge_source and lid
+            else f"chain-tree-{root_chain_id}"
         )
-        leaf_candidates = [
-            {"chain_id": cid, "shared_bytes": int(chain_nodes[cid].logical_shared_clone or 0)}
-            for cid in leaves
-        ]
+        return ChainTree(
+            chain_tree_id=tree_id,
+            root_chain_id=root_chain_id,
+            member_chain_ids=members,
+            leaf_chain_ids=sorted(leaves),
+            selected_shared_chain_id=root_chain_id,
+            selected_shared_bytes=int(root_logical_exclusive + root_logical_clone),
+            leaf_candidates=family_candidates,
+            lineage_id=lid or None,
+            family_merge_source=family_merge_source,
+            chain_parent_by_id=parent_map,
+        )
+
+    # Lineage-first families: same lineage_id => one family; then form parent-chain tree.
+    # Chains without lineage_id stay in parent-chain connected components only.
+    lineage_buckets = {}
+    no_lineage_chains = set()
+    for cid in chain_nodes.keys():
+        cid = str(cid).strip()
+        if not cid:
+            continue
+        lid = str(chain_to_lineage_id.get(cid) or "").strip()
+        if lid:
+            lineage_buckets.setdefault(lid, []).append(cid)
+        else:
+            no_lineage_chains.add(cid)
+
+    chain_trees = []
+    for lid in sorted(lineage_buckets.keys()):
+        members = lineage_buckets[lid]
         chain_trees.append(
-            ChainTree(
-                chain_tree_id=f"chain-tree-{root_chain_id}",
-                root_chain_id=root_chain_id,
-                member_chain_ids=sorted(members),
-                leaf_chain_ids=sorted(leaves),
-                selected_shared_chain_id=selected.get("chain_id"),
-                selected_shared_bytes=int(selected.get("logical_shared_clone", 0) or 0),
-                leaf_candidates=leaf_candidates,
-            )
+            _finalize_chain_tree(members, family_merge_source="lineage_id", lineage_id=lid)
         )
+
+    # Parent-chain DFS only among chains that have no lineage_id.
+    visited = set()
+    for start_cid in sorted(no_lineage_chains):
+        if start_cid in visited:
+            continue
+        # Prefer starting from a local root (no parent inside no_lineage set).
+        node0 = chain_nodes.get(start_cid)
+        parents_in_set = [
+            p for p in (str(x).strip() for x in ((node0.parent_chain_ids if node0 else set()) or set()))
+            if p in no_lineage_chains
+        ]
+        if parents_in_set and start_cid not in visited:
+            # Will be reached from a parent walk; still allow orphan starts below.
+            pass
+        stack = [start_cid]
+        members = []
+        while stack:
+            cid = stack.pop()
+            if cid in visited or cid not in no_lineage_chains:
+                continue
+            visited.add(cid)
+            members.append(cid)
+            node = chain_nodes.get(cid)
+            if not node:
+                continue
+            for child in sorted(node.child_chain_ids or set()):
+                child = str(child).strip()
+                if child in no_lineage_chains and child not in visited:
+                    stack.append(child)
+            # Also walk upward parents so components are complete regardless of start.
+            for parent in sorted(node.parent_chain_ids or set()):
+                parent = str(parent).strip()
+                if parent in no_lineage_chains and parent not in visited:
+                    stack.append(parent)
+        if members:
+            chain_trees.append(
+                _finalize_chain_tree(members, family_merge_source=None, lineage_id=None)
+            )
+
+    chain_trees = [t for t in chain_trees if t and t.member_chain_ids]
 
     container_graphs = {}
     for c in containers:
@@ -1738,217 +1653,564 @@ def process_container_chain_graph_logs(sections: dict):
             if cg:
                 cg.chain_trees.append(tree)
 
+    def _build_vdisk_leaf(vid, vnode, group_name, rf):
+        vd = vdisk_by_id.get(vid, {})
+        chain_node = chain_nodes.get(vnode.chain_id, ChainNode(chain_id=vnode.chain_id))
+        params_reserved = int(((vd.get("params") or {}).get("total_reserved_capacity", 0)) or 0)
+        has_hint_total_reserved_capacity = "hint_total_reserved_capacity" in vd
+        thick_raw = params_reserved if (params_reserved > 0 and not has_hint_total_reserved_capacity) else 0
+        thick_scaled = thick_raw * rf if thick_raw > 0 else 0
+        primary_usage = thick_scaled if thick_raw > 0 else vnode.exclusive_bytes
+        return primary_usage, {
+            **vd,
+            "name": str(vid),
+            "value": primary_usage if primary_usage > 0 else 1,
+            "real_bytes": primary_usage,
+            "formatted_size": format_bytes(primary_usage),
+            "display_source": "thick_prov_total_reserved_capacity_x_rf" if thick_raw > 0 else "curator_cli",
+            "is_thick_prov_vdisk": thick_raw > 0,
+            "thick_prov_raw_bytes": thick_raw,
+            "thick_prov_vdisk_bytes": thick_scaled,
+            "is_in_recycle_bin": vnode.is_in_recycle_bin,
+            "is_snapshot": vnode.is_snapshot,
+            "mapped_vm_name": vnode.vm_name,
+            "mapped_vg_name": vnode.vg_name,
+            "mapped_entity_name": group_name,
+            "parent_vdisk_id": vnode.parent_vdisk_id,
+            "children_vdisk_ids": sorted(list(vnode.children_vdisk_ids), key=lambda x: int(x) if str(x).isdigit() else str(x)),
+            "lineage_summary": {
+                "current_vdisk_id": str(vnode.vdisk_id),
+                "lineage_root_vdisk_id": lineage_root(vnode.vdisk_id),
+                "depth_from_root": lineage_depth_from_root(vnode.vdisk_id),
+                "parent_vdisk_id": vnode.parent_vdisk_id,
+                "children_vdisk_ids": sorted(list(vnode.children_vdisk_ids), key=lambda x: int(x) if str(x).isdigit() else str(x)),
+                "lineage_role": lineage_role(vnode.vdisk_id),
+            },
+            "chain_stats": {
+                "logical_exclusive": int(chain_node.shared_formula_terms.get("exclusive_sum", 0) or 0),
+                "logical_live": int(chain_node.logical_live or 0),
+                "logical_shared_clone": int(chain_node.logical_shared_clone or 0),
+                "logical_exclusive_snapshot": int(chain_node.logical_exclusive_snapshot or 0),
+                "physical_peg": int(chain_node.physical_peg or 0),
+            },
+            "shared_formula_source": chain_node.shared_formula_source,
+            "shared_formula_terms": chain_node.shared_formula_terms,
+        }
+
     container_nodes = []
     total_physical = 0
     for container_id, cg in container_graphs.items():
         c = container_by_id.get(container_id, {})
         container_children = []
         c_total = 0
+        drr = get_container_data_reduction_ratios(data_reduction_map, container_id)
+        compression_ratio = float(drr.get("compression", 1.0) or 1.0)
+        if compression_ratio != compression_ratio or compression_ratio <= 0:
+            compression_ratio = 1.0
 
-        container_ratios = get_data_reduction_ratios(data_reduction_ratios, container_id)
-        container_compression = normalize_compression_ratio(container_ratios.get("compression"))
+        # --- Stage 1: chain-only Shared Storage + VM/VG Exclusive Storage ---
+        # Family Shared Clone = max(logical_shared_clone * RF / compression) over family.
+        # Exclusive = logical_exclusive * RF / compression; mapped if exactly one live VM/VG owner.
+        def scale_chain_metric(raw_bytes):
+            return int((int(raw_bytes or 0) * cg.replication_factor) / compression_ratio)
 
-        for group_name, group_vdisk_ids in cg.entity_groups.items():
-            group_nodes = []
-            group_total = 0
-            live_chains_in_group = set()
-            for vid in group_vdisk_ids:
-                vd = vdisk_by_id.get(vid, {})
+        def _member_chain_metrics(member_chain_ids):
+            """Raw curator chain metrics per member (no RF/compression scaling)."""
+            out = {}
+            for cid in member_chain_ids or []:
+                cid = str(cid or "").strip()
+                if not cid:
+                    continue
+                stats = chain_usage_map.get(cid, {}) or {}
+                out[cid] = {
+                    "logical_exclusive": int(stats.get("logical_exclusive", 0) or 0),
+                    "logical_exclusive_snapshot": int(stats.get("logical_exclusive_snapshot", 0) or 0),
+                    "logical_live": int(stats.get("logical_live", 0) or 0),
+                    "logical_shared_clone": int(stats.get("logical_shared_clone", 0) or 0),
+                }
+            return out
+
+        def _family_max_clone(member_chain_ids):
+            """max(logical_shared_clone * RF / compression) across family members."""
+            best_bytes = 0
+            best_cid = ""
+            best_clone = 0
+            member_clones = {}
+            for cid in member_chain_ids or []:
+                cid = str(cid or "").strip()
+                if not cid:
+                    continue
+                stats = chain_usage_map.get(cid, {}) or {}
+                clone = int(stats.get("logical_shared_clone", 0) or 0)
+                member_clones[cid] = clone
+                sized = scale_chain_metric(clone)
+                if sized > best_bytes or (sized == best_bytes and (not best_cid or cid < best_cid)):
+                    best_bytes = sized
+                    best_cid = cid
+                    best_clone = clone
+            return {
+                "shared_bytes": best_bytes,
+                "winning_chain_id": best_cid,
+                "logical_shared_clone": best_clone,
+                "member_clone_bytes": member_clones,
+                "member_chain_metrics": _member_chain_metrics(member_chain_ids),
+                "replication_factor": cg.replication_factor,
+                "compression_ratio": compression_ratio,
+            }
+
+        def _chain_tree_for_cid(cid):
+            want = str(cid or "").strip()
+            if not want:
+                return None
+            for tree in cg.chain_trees:
+                members = [str(c).strip() for c in (tree.member_chain_ids or []) if str(c).strip()]
+                if want in members or want == str(tree.root_chain_id or "").strip():
+                    return tree
+            return None
+
+        def _root_metrics_all_zero(root_cid):
+            stats = chain_usage_map.get(str(root_cid), {}) or {}
+            return (
+                int(stats.get("logical_exclusive", 0) or 0) == 0
+                and int(stats.get("logical_exclusive_snapshot", 0) or 0) == 0
+                and int(stats.get("logical_live", 0) or 0) == 0
+                and int(stats.get("logical_shared_clone", 0) or 0) == 0
+            )
+
+        def _live_owners_for_chain(chain_id):
+            owners = set()
+            chain_obj = chain_nodes.get(str(chain_id))
+            if not chain_obj:
+                return owners
+            for vid in list(chain_obj.vdisk_ids or []):
+                vnode = vdisk_nodes.get(str(vid))
+                if not vnode or vnode.is_snapshot or vnode.is_in_recycle_bin:
+                    continue
+                ename = str(vnode.entity_name or "")
+                if ename.startswith("VM: ") or ename.startswith("VG: "):
+                    owners.add(ename)
+            return owners
+
+        def _chain_in_this_container(cid):
+            chain_obj = chain_nodes.get(str(cid))
+            if not chain_obj:
+                return False
+            vids = list(chain_obj.vdisk_ids or [])
+            if not vids:
+                return True
+            for vid in vids:
+                vnode = vdisk_nodes.get(str(vid))
+                if vnode and str(vnode.container_id) == str(container_id):
+                    return True
+            return False
+
+        def _nest_exclusive_vdisk_children(cid, chain_usage, owner_filter=None):
+            """Display-only vdisk exclusives + residual under a chain exclusive block.
+
+            Fill order: vdisk leaves first (curator exclusive), then one residual
+            block for the remainder so ∑vdisk + residual == counted − recycle
+            (max(chain_usage, thick_sum) minus recycle-bin exclusives moved to
+            the container Recycle Bin block). Parent must omit `value` when
+            children exist so d3.sum does not double-count.
+
+            Returns (children, thick_sum, exclusive_sum, residual, recycle_sum).
+            """
+            children = []
+            thick_sum = 0
+            exclusive_sum = 0
+            recycle_sum = 0
+            chain_obj = chain_nodes.get(str(cid))
+            if not chain_obj:
+                return children, thick_sum, exclusive_sum, 0, 0
+
+            for vid in list(chain_obj.vdisk_ids or []):
+                vid = str(vid)
                 vnode = vdisk_nodes.get(vid)
                 if not vnode:
                     continue
-                chain_node = chain_nodes.get(vnode.chain_id, ChainNode(chain_id=vnode.chain_id))
-                params_reserved = int(((vd.get("params") or {}).get("total_reserved_capacity", 0)) or 0)
-                has_hint_total_reserved_capacity = "hint_total_reserved_capacity" in vd
-                thick_raw = params_reserved if (params_reserved > 0 and not has_hint_total_reserved_capacity) else 0
-                thick_scaled = thick_raw * cg.replication_factor if thick_raw > 0 else 0
-                primary_usage = thick_scaled if thick_raw > 0 else vnode.exclusive_bytes
-                group_total += primary_usage
-                c_total += primary_usage
-                if (
-                    (group_name.startswith("VM:") or group_name.startswith("VG:"))
-                    and vnode.chain_id
-                    and is_live_vdisk(vnode)
-                ):
-                    live_chains_in_group.add(str(vnode.chain_id))
-                group_nodes.append({
-                    **vd,
-                    "name": str(vid),
-                    "value": primary_usage if primary_usage > 0 else 1,
-                    "real_bytes": primary_usage,
-                    "formatted_size": format_bytes(primary_usage),
-                    "display_source": "thick_prov_total_reserved_capacity_x_rf" if thick_raw > 0 else "curator_cli",
-                    "is_thick_prov_vdisk": thick_raw > 0,
-                    "thick_prov_raw_bytes": thick_raw,
-                    "thick_prov_vdisk_bytes": thick_scaled,
-                    "is_snapshot": vnode.is_snapshot,
-                    "is_in_recycle_bin": vnode.is_in_recycle_bin,
-                    "mapped_vm_name": vnode.vm_name,
-                    "mapped_vg_name": vnode.vg_name,
-                    "mapped_entity_name": group_name,
-                    "parent_vdisk_id": vnode.parent_vdisk_id,
-                    "children_vdisk_ids": sorted(list(vnode.children_vdisk_ids), key=lambda x: int(x) if str(x).isdigit() else str(x)),
-                    "lineage_summary": {
-                        "current_vdisk_id": str(vnode.vdisk_id),
-                        "lineage_root_vdisk_id": lineage_root(vnode.vdisk_id),
-                        "depth_from_root": lineage_depth_from_root(vnode.vdisk_id),
-                        "parent_vdisk_id": vnode.parent_vdisk_id,
-                        "children_vdisk_ids": sorted(list(vnode.children_vdisk_ids), key=lambda x: int(x) if str(x).isdigit() else str(x)),
-                        "lineage_role": lineage_role(vnode.vdisk_id),
-                    },
-                    "chain_stats": {
-                        "logical_exclusive": int(
-                            (chain_node.shared_formula_terms or {}).get("logical_exclusive", 0)
-                            or chain_usage_map.get(str(vnode.chain_id), {}).get("logical_exclusive", 0)
-                            or 0
-                        ),
-                        "logical_live": int(chain_node.logical_live or 0),
-                        "logical_shared_clone": int(chain_node.logical_shared_clone or 0),
-                        "logical_exclusive_snapshot": int(chain_node.logical_exclusive_snapshot or 0),
-                        "physical_peg": int(chain_node.physical_peg or 0),
-                    },
-                    "shared_formula_source": chain_node.shared_formula_source,
-                    "shared_formula_terms": chain_node.shared_formula_terms,
-                })
+                if str(vnode.container_id) != str(container_id):
+                    continue
+                curator_excl = int(vnode.exclusive_bytes or 0)
+                # Recycle-bin exclusives fill the Recycle Bin block instead of residual.
+                if vnode.is_in_recycle_bin:
+                    if curator_excl > 0:
+                        recycle_sum += curator_excl
+                    continue
+                ename = str(vnode.entity_name or "")
+                if owner_filter is not None and ename != str(owner_filter):
+                    continue
 
-            # Under each VM/VG: Base Share per chain that has a live vdisk in this folder.
-            if group_name.startswith("VM:") or group_name.startswith("VG:"):
-                for cid in sorted(live_chains_in_group):
-                    chain_vids = chain_to_vdisk_ids.get(cid, [])
-                    computed = compute_base_share(
-                        cid,
-                        chain_vids,
-                        chain_usage_map,
-                        usage_map,
-                        vdisk_lookup=vdisk_nodes,
-                        replication_factor=cg.replication_factor,
-                        compression_ratio=container_compression,
-                    )
-                    leaf = build_base_share_leaf(
-                        cid, chain_vids, computed, cg.container_name, mapped_entity_name=group_name
-                    )
-                    group_nodes.append(leaf)
-                    group_total += int(leaf.get("real_bytes", 0) or 0)
-                    c_total += int(leaf.get("real_bytes", 0) or 0)
+                _primary, leaf = _build_vdisk_leaf(
+                    vid, vnode, ename or owner_filter or "Exclusive Storage", cg.replication_factor
+                )
+                thick_scaled = int(leaf.get("thick_prov_vdisk_bytes", 0) or 0)
+                if thick_scaled > 0:
+                    thick_sum += thick_scaled
 
-            def _vm_vg_child_sort_key(x):
-                if x.get("is_base_share_block"):
-                    kind = 2
-                elif x.get("is_snapshot") or ("Immutable" in str(x.get("mutability_state", "") or "")):
-                    kind = 1
+                # Include every chain vdisk in Storage Hierarchy (even exclusive=0).
+                # Zero exclusive omits treemap value so residual fill stays proportional.
+                leaf["real_bytes"] = curator_excl
+                leaf["formatted_size"] = format_bytes(curator_excl)
+                leaf["display_source"] = "curator_cli"
+                leaf["skip_from_container_rollup"] = True
+                leaf["display_only"] = True
+                leaf["nested_under_chain_exclusive"] = True
+                leaf["include_in_aggregate"] = False
+                if curator_excl > 0:
+                    leaf["value"] = curator_excl
+                    exclusive_sum += curator_excl
                 else:
-                    kind = 0
-                return (kind, -abs(int(x.get("real_bytes", 0) or 0)), str(x.get("name", "")))
+                    leaf.pop("value", None)
+                children.append(leaf)
 
-            group_nodes.sort(key=_vm_vg_child_sort_key)
-            container_children.append({
-                "name": group_name,
-                "aggregate_exclusive_bytes": group_total,
-                "formatted_size": format_signed_bytes(group_total),
-                "children": group_nodes,
-            })
+            def _vdisk_id_sort_key(node):
+                raw = node.get("vdisk_id", node.get("name", 0))
+                try:
+                    return (0, int(raw))
+                except (TypeError, ValueError):
+                    return (1, str(raw))
 
-        shared_storage_nodes = []
-        shared_by_family_key = {}
+            # Default order: vdisk id descending (largest id first); residual appended after.
+            children.sort(key=_vdisk_id_sort_key, reverse=True)
+            chain_usage_i = int(chain_usage or 0)
+            counted = int(max(chain_usage_i, thick_sum))
+            # Remainder after live/snap exclusives and recycle (moved to Recycle Bin).
+            residual = int(max(0, counted - exclusive_sum - recycle_sum))
+            if residual > 0:
+                children.append({
+                    "name": "Non-exclusive Usage",
+                    "is_non_exclusive_usage_block": True,
+                    "chain_id": cid,
+                    "root_chain_id": cid,
+                    "value": residual,
+                    "real_bytes": residual,
+                    "formatted_size": format_bytes(residual),
+                    "skip_from_container_rollup": True,
+                    "display_only": True,
+                    "nested_under_chain_exclusive": True,
+                    "include_in_aggregate": False,
+                    "shared_formula_terms": {
+                        "chain_usage_bytes": chain_usage_i,
+                        "thick_sum_bytes": thick_sum,
+                        "counted_bytes": counted,
+                        "exclusive_sum": exclusive_sum,
+                        "recycle_sum": recycle_sum,
+                        "non_exclusive_bytes": residual,
+                        "replication_factor": cg.replication_factor,
+                        "compression_ratio": compression_ratio,
+                    },
+                    "display_source": "counted_minus_vdisk_exclusives",
+                    "container_name": cg.container_name,
+                })
+            return children, thick_sum, exclusive_sum, residual, recycle_sum
+
+        family_shared_blocks = []
+        shared_snapshot_blocks = []
+        exclusive_by_owner = {}  # entity_name -> {chain_id: Exclusive Storage leaf}
+        chain_usage_total = 0
+        all_container_chains = set()
+
         for tree in cg.chain_trees:
-            selected_chain_id = tree.selected_shared_chain_id
-            if not selected_chain_id:
+            root_cid = str(tree.root_chain_id or "").strip()
+            members = [str(c).strip() for c in (tree.member_chain_ids or []) if str(c).strip()]
+            for cid in members:
+                all_container_chains.add(cid)
+            if not root_cid or not members:
                 continue
-            selected_chain = chain_nodes.get(selected_chain_id)
-            if not selected_chain:
+            if chain_tree_family_all_to_remove(members):
                 continue
-
-            # lineage_id is the unique shared-storage identifier / highlight key.
-            lineage_id = None
-            family_max_clone = 0
-            for cid in (tree.member_chain_ids or []):
-                member = chain_nodes.get(cid, ChainNode(chain_id=cid))
-                family_max_clone = max(family_max_clone, int(member.logical_shared_clone or 0))
-                for vid in member.vdisk_ids:
-                    vd = vdisk_by_id.get(str(vid), {})
-                    lid = str(vd.get("lineage_id") or "").strip()
-                    if lid and not lineage_id:
-                        lineage_id = lid
-            if not lineage_id:
-                lineage_id = str(selected_chain_id)
-            if family_max_clone <= 0:
+            shared_info = _family_max_clone(members)
+            shared_bytes = int(shared_info.get("shared_bytes", 0) or 0)
+            if shared_bytes <= 0:
                 continue
 
-            shared_clone_usage = int(family_max_clone)
-            physical_shared = physical_shared_storage_bytes(
-                shared_clone_usage, cg.replication_factor, container_compression
-            )
-            if physical_shared <= 0:
-                continue
-            formula_terms = dict(selected_chain.shared_formula_terms or {})
-            formula_terms.update({
-                "logical_shared_clone": shared_clone_usage,
-                "family_max_logical_shared_clone": shared_clone_usage,
+            lineage_id = str(
+                getattr(tree, "lineage_id", None)
+                or chain_to_lineage_id.get(root_cid)
+                or ""
+            ).strip()
+            if _root_metrics_all_zero(root_cid):
+                display_name = root_cid
+                display_name_reason = "root_chain_all_zero_metrics"
+            else:
+                display_name = lineage_id or root_cid
+                display_name_reason = "root_lineage_id" if lineage_id else "root_chain_id_fallback"
+
+            winning_cid = str(shared_info.get("winning_chain_id") or root_cid)
+            logical_shared_clone = int(shared_info.get("logical_shared_clone", 0) or 0)
+            chain_parent_by_id = dict(getattr(tree, "chain_parent_by_id", None) or {})
+            family_merge_source = getattr(tree, "family_merge_source", None)
+            member_chain_metrics = shared_info.get("member_chain_metrics") or _member_chain_metrics(members)
+            formula_terms = {
+                "logical_shared_clone": logical_shared_clone,
                 "replication_factor": cg.replication_factor,
-                "compression_ratio": container_compression,
-                "physical_shared_storage": physical_shared,
-                "logical_shared_storage": shared_clone_usage,
-                "physical_formula": "(family_max_logical_shared_clone × RF) / compression",
-                "logical_formula": "family_max_logical_shared_clone",
-            })
-            candidate = {
-                "name": lineage_id,
-                # Synthetic aggregate node: do not reuse a real vdisk_id.
+                "compression_ratio": compression_ratio,
+                "shared_storage_bytes": shared_bytes,
+                "winning_chain_id": winning_cid,
+                "member_clone_bytes": shared_info.get("member_clone_bytes") or {},
+                "member_chain_metrics": member_chain_metrics,
+                "formula": "max(logical_shared_clone * RF / compression)",
+                "display_name_reason": display_name_reason,
+            }
+            family_shared_blocks.append({
+                "name": display_name,
                 "vdisk_id": None,
-                "lineage_id": lineage_id,
-                "shared_clone_usage_bytes": shared_clone_usage,
-                "logical_shared_storage_bytes": shared_clone_usage,
-                "physical_shared_storage_bytes": physical_shared,
-                "chain_id": selected_chain_id,
-                "root_chain_id": tree.root_chain_id,
+                "chain_id": root_cid,
+                "root_chain_id": root_cid,
+                "lineage_id": lineage_id or None,
                 "chain_tree_id": tree.chain_tree_id,
                 "member_chain_ids": tree.member_chain_ids,
                 "leaf_chain_ids": tree.leaf_chain_ids,
                 "leaf_candidates": tree.leaf_candidates,
-                "selected_shared_chain_id": selected_chain_id,
-                "selected_shared_bytes": physical_shared,
+                "chain_parent_by_id": chain_parent_by_id,
+                "family_merge_source": family_merge_source,
+                "member_chain_metrics": member_chain_metrics,
+                "selected_shared_chain_id": winning_cid,
+                "selected_shared_bytes": shared_bytes,
+                "is_family_shared_clone_block": True,
+                "is_shared_clone_block": True,
                 "is_shared_parent_vdisk": True,
-                "is_dummy_lineage_root": False,
-                "value": physical_shared,
-                "real_bytes": physical_shared,
-                "shared_storage_bytes": physical_shared,
-                "shared_storage_curator_estimated_bytes": physical_shared,
-                "shared_storage_mode": "physical",
-                "shared_formula_source": "logical_shared_clone_x_rf_div_compression",
-                "shared_formula_terms": formula_terms,
-                "display_source": "logical_shared_clone_x_rf_div_compression",
+                "is_shared_storage_block": True,
+                "display_name_reason": display_name_reason,
+                "value": shared_bytes if shared_bytes > 0 else 1,
+                "real_bytes": shared_bytes,
+                "aggregate_exclusive_bytes": shared_bytes,
+                "shared_storage_bytes": shared_bytes,
+                "shared_clone_usage_bytes": logical_shared_clone,
                 "replication_factor": cg.replication_factor,
-                "compression_ratio": container_compression,
-                "formatted_size": format_bytes(physical_shared),
-                "formatted_logical_shared_storage": format_bytes(shared_clone_usage),
-                "formatted_physical_shared_storage": format_bytes(physical_shared),
+                "compression_ratio": compression_ratio,
+                "shared_formula_source": "max_logical_shared_clone_x_rf_div_compression",
+                "shared_formula_terms": formula_terms,
+                "display_source": "max_logical_shared_clone_x_rf_div_compression",
+                "formatted_size": format_bytes(shared_bytes),
                 "container_name": cg.container_name,
+                "children": [],
+            })
+            chain_usage_total += shared_bytes
+
+        for vid in cg.vdisk_ids:
+            vnode = vdisk_nodes.get(vid)
+            if vnode and vnode.chain_id:
+                all_container_chains.add(str(vnode.chain_id))
+
+        for cid in sorted(all_container_chains):
+            if not _chain_in_this_container(cid):
+                continue
+            stats = chain_usage_map.get(cid, {}) or {}
+            logical_exclusive = int(stats.get("logical_exclusive", 0) or 0)
+            chain_usage = scale_chain_metric(logical_exclusive)
+            lineage_id = str(chain_to_lineage_id.get(cid) or "").strip()
+            owners = _live_owners_for_chain(cid)
+            owner_filter = next(iter(owners)) if len(owners) == 1 else None
+            nest_children, thick_sum, exclusive_sum, residual, recycle_sum = _nest_exclusive_vdisk_children(
+                cid, chain_usage, owner_filter=owner_filter
+            )
+            counted = int(max(chain_usage, thick_sum))
+            # Recycle exclusives move to the Recycle Bin block; keep parent tile =
+            # live/snap exclusives + residual (counted − recycle).
+            block_bytes = int(max(0, counted - recycle_sum))
+            if block_bytes <= 0 and not nest_children:
+                continue
+            formula_terms = {
+                "logical_exclusive": logical_exclusive,
+                "replication_factor": cg.replication_factor,
+                "compression_ratio": compression_ratio,
+                "chain_usage_bytes": chain_usage,
+                "thick_sum_bytes": thick_sum,
+                "counted_bytes": counted,
+                "exclusive_sum": exclusive_sum,
+                "recycle_sum": recycle_sum,
+                "non_exclusive_bytes": residual,
+                "exclusive_storage_bytes": block_bytes,
+                "formula": "max(logical_exclusive * RF / compression, sum(thick_scaled))",
             }
-
-            # Same lineage_id: keep max shared-clone usage (Physical sized).
-            existing = shared_by_family_key.get(lineage_id)
-            if existing is None:
-                shared_by_family_key[lineage_id] = candidate
+            chain_stats = {
+                "logical_exclusive": logical_exclusive,
+                "logical_live": int(stats.get("logical_live", 0) or 0),
+                "logical_shared_clone": int(stats.get("logical_shared_clone", 0) or 0),
+                "logical_exclusive_snapshot": int(stats.get("logical_exclusive_snapshot", 0) or 0),
+                "physical_peg": int(stats.get("physical_peg", 0) or 0),
+            }
+            display_source = (
+                "max_chain_usage_or_thick_sum"
+                if thick_sum > chain_usage
+                else "logical_exclusive_x_rf_div_compression"
+            )
+            if len(owners) == 1:
+                owner = next(iter(owners))
+                block = {
+                    "name": "Exclusive Storage",
+                    "chain_id": cid,
+                    "root_chain_id": cid,
+                    "lineage_id": lineage_id or None,
+                    "is_mapped_exclusive_block": True,
+                    "is_exclusive_storage_group": True,
+                    "real_bytes": block_bytes,
+                    "aggregate_exclusive_bytes": block_bytes,
+                    "formatted_size": format_bytes(block_bytes),
+                    "display_source": display_source,
+                    "shared_formula_source": display_source,
+                    "shared_formula_terms": formula_terms,
+                    "chain_stats": chain_stats,
+                    "replication_factor": cg.replication_factor,
+                    "compression_ratio": compression_ratio,
+                    "container_name": cg.container_name,
+                    "live_owners": sorted(owners),
+                    "children": nest_children,
+                }
+                # Only leaf blocks set value. Nested parents must leave value unset
+                # so d3.sum = ∑children (vdisks + residual) and tiles fill the parent.
+                if not nest_children:
+                    block["value"] = block_bytes if block_bytes > 0 else 1
+                exclusive_by_owner.setdefault(owner, {})[cid] = block
             else:
-                existing_clone = int(existing.get("shared_clone_usage_bytes", 0) or 0)
-                existing_shared = int(existing.get("selected_shared_bytes", 0) or 0)
-                cand_shared = int(candidate.get("selected_shared_bytes", 0) or 0)
-                if (
-                    shared_clone_usage > existing_clone
-                    or (shared_clone_usage == existing_clone and cand_shared > existing_shared)
-                ):
-                    shared_by_family_key[lineage_id] = candidate
+                fam_tree = _chain_tree_for_cid(cid)
+                fam_members = (
+                    [str(c).strip() for c in (fam_tree.member_chain_ids or []) if str(c).strip()]
+                    if fam_tree else [cid]
+                )
+                fam_parent_map = dict(getattr(fam_tree, "chain_parent_by_id", None) or {}) if fam_tree else {}
+                fam_root = str(getattr(fam_tree, "root_chain_id", None) or cid).strip() or cid
+                member_chain_metrics = _member_chain_metrics(fam_members or [cid])
+                formula_terms = {
+                    **formula_terms,
+                    "member_chain_metrics": member_chain_metrics,
+                }
+                block = {
+                    "name": cid,
+                    "chain_id": cid,
+                    "root_chain_id": fam_root,
+                    "lineage_id": lineage_id or None,
+                    "is_shared_snapshots_block": True,
+                    "real_bytes": block_bytes,
+                    "aggregate_exclusive_bytes": block_bytes,
+                    "formatted_size": format_bytes(block_bytes),
+                    "display_source": display_source,
+                    "shared_formula_source": display_source,
+                    "shared_formula_terms": formula_terms,
+                    "chain_stats": chain_stats,
+                    "member_chain_ids": fam_members,
+                    "chain_parent_by_id": fam_parent_map,
+                    "member_chain_metrics": member_chain_metrics,
+                    "family_merge_source": getattr(fam_tree, "family_merge_source", None) if fam_tree else None,
+                    "replication_factor": cg.replication_factor,
+                    "compression_ratio": compression_ratio,
+                    "container_name": cg.container_name,
+                    "live_owner_count": len(owners),
+                    "live_owners": sorted(owners),
+                    "children": nest_children,
+                }
+                if not nest_children:
+                    block["value"] = block_bytes if block_bytes > 0 else 1
+                shared_snapshot_blocks.append(block)
+            chain_usage_total += block_bytes
 
-        shared_storage_nodes = list(shared_by_family_key.values())
-        shared_storage_nodes.sort(key=lambda x: int(x.get("real_bytes", 0) or 0), reverse=True)
-        shared_total = sum(int(n.get("real_bytes", 0) or 0) for n in shared_storage_nodes)
-        if shared_storage_nodes:
+        shared_children = []
+        family_shared_blocks.sort(key=lambda x: int(x.get("real_bytes", 0) or 0), reverse=True)
+        family_shared_total = sum(int(n.get("real_bytes", 0) or 0) for n in family_shared_blocks)
+        shared_children.extend(family_shared_blocks)
+
+        shared_snapshot_blocks.sort(key=lambda x: int(x.get("real_bytes", 0) or 0), reverse=True)
+        shared_snapshots_total = sum(int(n.get("real_bytes", 0) or 0) for n in shared_snapshot_blocks)
+        if shared_snapshot_blocks:
+            shared_children.append({
+                "name": "Shared Snapshots",
+                "is_shared_snapshots_group": True,
+                "aggregate_exclusive_bytes": shared_snapshots_total,
+                "formatted_size": format_bytes(shared_snapshots_total),
+                "children": shared_snapshot_blocks,
+            })
+
+        shared_folder_total = family_shared_total + shared_snapshots_total
+        if shared_children:
             container_children.append({
                 "name": "Shared Storage",
-                "aggregate_exclusive_bytes": shared_total,
-                "formatted_size": format_bytes(shared_total),
-                "children": shared_storage_nodes,
+                "is_shared_storage_group": True,
+                "aggregate_exclusive_bytes": shared_folder_total,
+                "formatted_size": format_bytes(shared_folder_total),
+                "children": shared_children,
             })
+
+        for owner in sorted(exclusive_by_owner.keys()):
+            chains_map = exclusive_by_owner[owner]
+            chain_nodes_out = []
+            owner_total = 0
+            for cid in sorted(chains_map.keys()):
+                leaf = chains_map[cid]
+                leaf_bytes = int(leaf.get("real_bytes", 0) or 0)
+                owner_total += leaf_bytes
+                # Promote Exclusive Storage onto the chain node so the treemap
+                # shows one chain title (not a redundant "Exclusive Storage" band).
+                promoted = dict(leaf)
+                promoted["name"] = cid
+                promoted["is_chain_exclusive_node"] = True
+                promoted["aggregate_exclusive_bytes"] = leaf_bytes
+                promoted["formatted_size"] = format_bytes(leaf_bytes)
+                promoted["container_name"] = cg.container_name
+                chain_nodes_out.append(promoted)
+            if chain_nodes_out:
+                container_children.append({
+                    "name": owner,
+                    "aggregate_exclusive_bytes": owner_total,
+                    "formatted_size": format_bytes(owner_total),
+                    "children": chain_nodes_out,
+                })
+
+        # Recycle Bin: fill with in_recycle_bin vdisks (curator exclusive).
+        # Their exclusives were subtracted from chain exclusive/shared residual above.
+        recycle_children = []
+        recycle_total = 0
+        recycle_vids = list(cg.entity_groups.get("Recycle Bin") or [])
+        for vid in recycle_vids:
+            vid = str(vid)
+            vnode = vdisk_nodes.get(vid)
+            if not vnode or not vnode.is_in_recycle_bin:
+                continue
+            if str(vnode.container_id) != str(container_id):
+                continue
+            _primary, leaf = _build_vdisk_leaf(vid, vnode, "Recycle Bin", cg.replication_factor)
+            curator_excl = int(vnode.exclusive_bytes or 0)
+            leaf["real_bytes"] = curator_excl
+            leaf["formatted_size"] = format_bytes(curator_excl)
+            leaf["display_source"] = "curator_cli"
+            leaf["is_in_recycle_bin"] = True
+            leaf["skip_from_container_rollup"] = True
+            leaf["display_only"] = True
+            leaf["nested_under_recycle_bin"] = True
+            leaf["include_in_aggregate"] = False
+            if curator_excl > 0:
+                leaf["value"] = curator_excl
+                recycle_total += curator_excl
+            else:
+                leaf.pop("value", None)
+            recycle_children.append(leaf)
+
+        def _recycle_vdisk_id_sort_key(node):
+            raw = node.get("vdisk_id", node.get("name", 0))
+            try:
+                return (0, int(raw))
+            except (TypeError, ValueError):
+                return (1, str(raw))
+
+        recycle_children.sort(key=_recycle_vdisk_id_sort_key, reverse=True)
+        if recycle_children:
+            recycle_block = {
+                "name": "Recycle Bin",
+                "is_recycle_bin_group": True,
+                "aggregate_exclusive_bytes": recycle_total,
+                "formatted_size": format_bytes(recycle_total),
+                "real_bytes": recycle_total,
+                "container_name": cg.container_name,
+                "children": recycle_children,
+            }
+            # Parent omits value when children exist so d3.sum fills from vdisk tiles.
+            if recycle_total <= 0:
+                recycle_block["value"] = 1
+            container_children.append(recycle_block)
+            chain_usage_total += recycle_total
+
+        c_total = chain_usage_total
+        shared_total = 0
 
         garbage_info = garbage_map.get(str(container_id), {}) or {}
         partial_extents_bytes = int(garbage_info.get("partial_extents_bytes", 0) or 0)
@@ -1988,7 +2250,7 @@ def process_container_chain_graph_logs(sections: dict):
 
         explicit_res_bytes = int(c.get("explicit_res_logical_bytes", 0) or 0)
         explicit_res_scaled_bytes = explicit_res_bytes * cg.replication_factor
-        other_total = c_total + shared_total
+        other_total = c_total + shared_total + partial_extents_bytes + total_garbage_bytes
         explicit_residual_bytes = explicit_res_scaled_bytes - other_total
         if explicit_residual_bytes > 0:
             container_children.append({
@@ -2014,16 +2276,25 @@ def process_container_chain_graph_logs(sections: dict):
         c_total_with_shared = other_total + max(0, explicit_residual_bytes)
         total_physical += c_total_with_shared
         container_children.sort(key=lambda g: (-int(g.get("aggregate_exclusive_bytes", 0) or 0), str(g.get("name", ""))))
+        drr_techniques = get_container_data_reduction_techniques(data_reduction_map, container_id)
         container_nodes.append({
             "name": cg.container_name,
             "container_id": container_id,
+            "container_id_full": c.get("id_full"),
+            "container_uuid": c.get("uuid"),
             "container_vdisk_count": len(cg.vdisk_ids),
             "aggregate_exclusive_bytes": c_total_with_shared,
             "formatted_size": format_bytes(c_total_with_shared),
+            "storage_pool_id": c.get("storage_pool_id"),
+            "storage_pool_uuid": c.get("storage_pool_uuid"),
             "container_used_space_physical": c.get("used_space_physical"),
             "container_used_space_physical_bytes": c.get("used_space_physical_bytes", 0),
             "container_free_space_physical": c.get("free_space_physical"),
+            "container_free_space_physical_bytes": c.get("free_space_physical_bytes", 0),
             "container_max_capacity_physical": c.get("max_capacity_physical"),
+            "container_max_capacity_physical_bytes": c.get("max_capacity_physical_bytes", 0),
+            "container_used_by_others_physical": c.get("used_by_others_physical"),
+            "container_used_by_others_physical_bytes": c.get("used_by_others_physical_bytes", 0),
             "explicit_res_logical": c.get("explicit_res_logical"),
             "explicit_res_logical_bytes": explicit_res_bytes,
             "explicit_res_logical_scaled_bytes": explicit_res_scaled_bytes,
@@ -2031,9 +2302,21 @@ def process_container_chain_graph_logs(sections: dict):
             "thick_prov_logical": c.get("thick_prov_logical"),
             "thick_prov_logical_bytes": c.get("thick_prov_logical_bytes", 0),
             "replication_factor": cg.replication_factor,
-            "dataReductionRatios": get_data_reduction_ratios(
-                data_reduction_ratios, container_id
-            ),
+            "oplog_replication_factor": c.get("oplog_replication_factor"),
+            "nfs_whitelist_inherited": c.get("nfs_whitelist_inherited"),
+            "container_nfs_whitelist": c.get("container_nfs_whitelist"),
+            "vstore_names": c.get("vstore_names"),
+            "random_io_pri_order": c.get("random_io_pri_order"),
+            "sequential_io_pri_order": c.get("sequential_io_pri_order"),
+            "compression": c.get("compression"),
+            "compression_delay": c.get("compression_delay"),
+            "fingerprint_on_write": c.get("fingerprint_on_write"),
+            "on_disk_dedup": c.get("on_disk_dedup"),
+            "erasure_code": c.get("erasure_code"),
+            "placement_policy_name": c.get("placement_policy_name"),
+            "software_encryption": c.get("software_encryption"),
+            "dataReductionRatios": drr,
+            "dataReductionReport": drr_techniques,
             "entity_groups": [{"name": n, "vdisk_ids": ids} for n, ids in cg.entity_groups.items()],
             "chain_trees": [t.__dict__ for t in cg.chain_trees],
             "children": container_children,
@@ -2048,7 +2331,6 @@ def process_container_chain_graph_logs(sections: dict):
         "status": "success",
         "collector_timing": collector_timing,
         "model_version": "chain_v2",
-        "dataReductionRatios": data_reduction_ratios,
         "tree": {
             "name": f"Storage Pool: {sp_info.get('name', 'Nutanix_SP')}",
             "formatted_size": format_bytes(sp_capacity),
@@ -2090,17 +2372,8 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
     vgs = parse_ncli_volume_groups(sections.get("===NCLI_VG_START===", ""))
     ctr_map = parse_ncli_containers(sections.get("===NCLI_CTR_START===", ""))
     ctr_name_to_id = {v: k for k, v in ctr_map.items()}
-    ctr_detailed = parse_ncli_containers_detailed(sections.get("===NCLI_CTR_START===", ""))
-    ctr_rf_by_id = {
-        str(c.get("id_short")): int(c.get("replication_factor") or 2)
-        for c in ctr_detailed
-        if c.get("id_short") is not None
-    }
     sp_info = parse_ncli_storage_pool(sections.get("===NCLI_SP_START===", ""))
     garbage_map = parse_curator_garbage_report(sections.get("===CURATOR_GARBAGE_START===", ""))
-    data_reduction_ratios = parse_curator_data_reduction_report(
-        sections.get("=== CURATOR_DATA_REDUCTION_REPORT ===", "")
-    )
 
 
     disk_uuid_to_vg = {}
@@ -2192,26 +2465,22 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
         physical_peg = stats.get("physical_peg", 0)
         chain_vdisks = set(c_node.get("vdisk_ids", []))
         exclusive_sum = sum(int(usage_map.get(str(vd_id), 0) or 0) for vd_id in chain_vdisks)
-        c_id = c_node.get("container_id") or "Unknown"
-        rf = normalize_replication_factor(ctr_rf_by_id.get(str(c_id), 2))
-        compression = normalize_compression_ratio(
-            get_data_reduction_ratios(data_reduction_ratios, c_id).get("compression")
-        )
         if logical_clone > 0:
-            shared_size = physical_shared_storage_bytes(logical_clone, rf, compression)
-            shared_formula_source = "logical_shared_clone_x_rf_div_compression"
+            shared_size = int(logical_clone or 0)
+            shared_formula_source = "curator_logical_shared_clone"
         elif len(chain_vdisks) <= 1:
             shared_size = 0
             shared_formula_source = "single_vdisk_zero_clone_no_shared"
         else:
             shared_size = 0
-            shared_formula_source = "zero_logical_shared_clone"
+            shared_formula_source = "zero_clone_no_shared"
         if shared_size <= 0:
             continue
 
         shared_family_chain_ids.add(cid)
         shared_family_vdisks.update(chain_vdisks)
 
+        c_id = c_node.get("container_id") or "Unknown"
         c_name = ctr_map.get(str(c_id), f"Container-{c_id}")
         if c_name not in container_shared_nodes:
             container_shared_nodes[c_name] = []
@@ -2229,18 +2498,12 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
             "logical_clone_bytes": logical_clone,
             "logical_live_bytes": logical_live,
             "total_physical_peg_bytes": physical_peg,
-            "shared_storage_mode": "physical",
-            "replication_factor": rf,
-            "compression_ratio": compression,
             "shared_formula_source": shared_formula_source,
             "shared_formula_terms": {
                 "logical_live": logical_live,
                 "logical_shared_clone": int(logical_clone or 0),
                 "physical_peg": int(physical_peg or 0),
                 "exclusive_sum": int(exclusive_sum),
-                "replication_factor": rf,
-                "compression_ratio": compression,
-                "physical_shared_storage": shared_size,
             },
             "formatted_size": format_bytes(shared_size),
             "formatted_logical_clone": format_bytes(logical_clone),
@@ -2248,12 +2511,6 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
             "formatted_total_peg": format_bytes(physical_peg),
             "vdisk_ids": sorted(list(chain_vdisks))
         })
-
-    vdisk_lookup_by_id = {
-        str(vd.get("vdisk_id")): vd
-        for vd in vdisks
-        if vd.get("vdisk_id") is not None
-    }
 
     # --- STEP 3: Exclusive VDisk Usage Calculation ---
     container_tree = {}
@@ -2296,8 +2553,6 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
 
         if is_in_recycle_bin:
             mapped_entity = "Recycle Bin"
-        elif is_to_remove:
-            mapped_entity = "Pending Deletion (to_remove)"
         elif is_snapshot:
             mapped_entity = "Snapshots"
         elif mapped_vm:
@@ -2320,7 +2575,6 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
             "value": exclusive_bytes if exclusive_bytes > 0 else NOMINAL_LAYOUT_BYTES,
             "real_bytes": exclusive_bytes,
             "formatted_size": format_bytes(exclusive_bytes),
-            "is_snapshot": is_snapshot,
             "is_in_recycle_bin": is_in_recycle_bin,
             "mapped_vm_name": mapped_vm,
             "mapped_vg_name": mapped_vg,
@@ -2328,68 +2582,6 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
             "vg_resolution_method": vg_resolution_method,
         })
         container_tree[c_name][mapped_entity].append(node_data)
-
-    # Attach same-chain snapshots under VM/VG; Snapshots/Other stay unmapped-only.
-    chain_to_vdisk_ids_legacy = {}
-    for vd in vdisks:
-        cid = str(vd.get("chain_id") or "").strip()
-        vid = str(vd.get("vdisk_id") or "").strip()
-        if cid and vid:
-            chain_to_vdisk_ids_legacy.setdefault(cid, []).append(vid)
-
-    for c_name, entities in list(container_tree.items()):
-        chain_live_entity = {}
-        for gname, gnodes in entities.items():
-            if not (gname.startswith("VM:") or gname.startswith("VG:")):
-                continue
-            for n in gnodes:
-                if is_live_vdisk(n) and n.get("chain_id"):
-                    cid = str(n.get("chain_id"))
-                    chain_live_entity[cid] = prefer_live_entity_name(chain_live_entity.get(cid), gname)
-        snaps = list(entities.get("Snapshots", []))
-        remaining = []
-        for n in snaps:
-            owner = chain_live_entity.get(str(n.get("chain_id") or "").strip())
-            if owner:
-                n["mapped_entity_name"] = owner
-                entities.setdefault(owner, []).append(n)
-            else:
-                remaining.append(n)
-        if remaining:
-            entities["Snapshots"] = remaining
-        elif "Snapshots" in entities:
-            del entities["Snapshots"]
-
-        c_id = ctr_name_to_id.get(c_name)
-        rf = normalize_replication_factor(ctr_rf_by_id.get(str(c_id), 2) if c_id is not None else 2)
-        compression = normalize_compression_ratio(
-            get_data_reduction_ratios(data_reduction_ratios, c_id).get("compression")
-        )
-        for gname, gnodes in list(entities.items()):
-            if not (gname.startswith("VM:") or gname.startswith("VG:")):
-                continue
-            live_chains = sorted({
-                str(n.get("chain_id"))
-                for n in gnodes
-                if is_live_vdisk(n) and n.get("chain_id")
-            })
-            for cid in live_chains:
-                chain_vids = chain_to_vdisk_ids_legacy.get(cid, [])
-                computed = compute_base_share(
-                    cid,
-                    chain_vids,
-                    chain_usage_map,
-                    usage_map,
-                    vdisk_lookup=vdisk_lookup_by_id,
-                    replication_factor=rf,
-                    compression_ratio=compression,
-                )
-                gnodes.append(
-                    build_base_share_leaf(
-                        cid, chain_vids, computed, c_name, mapped_entity_name=gname
-                    )
-                )
-            entities[gname] = gnodes
 
     # --- STEP 4: Aggregate Final JSON Payload ---
     container_nodes = []
@@ -2456,17 +2648,12 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
             )
         )
 
-        legacy_cid = ctr_name_to_id.get(c_name)
         container_nodes.append({
             "name": c_name,
-            "container_id": legacy_cid,
+            "container_id": ctr_name_to_id.get(c_name),
             "container_vdisk_count": len(container_vdisk_ids),
             "aggregate_exclusive_bytes": c_total_exclusive,
             "formatted_size": format_bytes(c_total_exclusive),
-            "replication_factor": ctr_rf_by_id.get(str(legacy_cid), 2) if legacy_cid is not None else 2,
-            "dataReductionRatios": get_data_reduction_ratios(
-                data_reduction_ratios, legacy_cid
-            ),
             "children": e_nodes
         })
 
@@ -2485,7 +2672,6 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
     return {
         "status": "success", 
         "collector_timing": collector_timing,
-        "dataReductionRatios": data_reduction_ratios,
         "tree": {
             "name": f"Storage Pool: {sp_info.get('name', 'Nutanix_SP')}",
             "formatted_size": format_bytes(sp_capacity),

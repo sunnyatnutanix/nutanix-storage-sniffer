@@ -44,6 +44,9 @@ class ChainTree:
     selected_shared_chain_id: Optional[str] = None
     selected_shared_bytes: int = 0
     leaf_candidates: List[Dict[str, int]] = field(default_factory=list)
+    lineage_id: Optional[str] = None
+    family_merge_source: Optional[str] = None
+    chain_parent_by_id: Dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

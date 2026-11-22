@@ -111,6 +111,38 @@
         #inspector-summary .inspector-copy-target {
             cursor: pointer;
         }
+        #inspector,
+        #inspector-summary {
+            max-width: 100%;
+            overflow-x: hidden;
+        }
+        #inspector-summary > *,
+        #inspector .inspector-card {
+            max-width: 100%;
+            min-width: 0;
+        }
+        .inspector-ellipsis {
+            min-width: 0;
+            max-width: 100%;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .inspector-kv {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.5rem;
+            min-width: 0;
+            max-width: 100%;
+        }
+        .inspector-kv > .inspector-kv-label {
+            flex-shrink: 0;
+        }
+        .inspector-kv > .inspector-kv-value {
+            min-width: 0;
+            text-align: right;
+        }
 
         .resizer:hover, body.is-resizing .resizer {
             background-color: #0284c7;
@@ -208,6 +240,10 @@
             height: 30px;
             box-sizing: border-box;
             margin: 0;
+        }
+
+        #hierarchy-tree-inner .tree-row.tree-row-zoomable:hover {
+            cursor: zoom-in;
         }
     </style>
 </head>
@@ -333,16 +369,16 @@
                     <input type="color" id="picker-snapshots" onchange="updateColorFromPicker('snapshots', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
                 </div>
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
-                    <span class="text-slate-300 font-medium">Shared VDisks</span>
+                    <span class="text-slate-300 font-medium">Shared Storage</span>
                     <input type="color" id="picker-sharedClone" onchange="updateColorFromPicker('sharedClone', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
                 </div>
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
-                    <span class="text-slate-300 font-medium">Base Share</span>
-                    <input type="color" id="picker-baseShare" onchange="updateColorFromPicker('baseShare', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
+                    <span class="text-slate-300 font-medium">Non-exclusive Usage</span>
+                    <input type="color" id="picker-nonExclusiveUsage" onchange="updateColorFromPicker('nonExclusiveUsage', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
                 </div>
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
-                    <span class="text-slate-300 font-medium">Base Share Bug</span>
-                    <input type="color" id="picker-baseShareBug" onchange="updateColorFromPicker('baseShareBug', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
+                    <span class="text-slate-300 font-medium">Live vDisks</span>
+                    <input type="color" id="picker-liveVdisks" onchange="updateColorFromPicker('liveVdisks', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
                 </div>
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
                     <span class="text-slate-300 font-medium">Reserved Available Space</span>
@@ -510,27 +546,7 @@
             <!-- Top Hierarchy Section -->
             <div id="hierarchy-wrapper" class="flex flex-col min-h-[100px] overflow-hidden" style="flex: 1 1 0%;">
                 <div class="flex items-center mb-2 flex-shrink-0">
-                    <button id="hierarchy-mode-toggle" type="button" onclick="toggleHierarchyViewMode()"
-                            class="shrink-0 w-6 h-6 flex items-center justify-center text-slate-400 hover:text-sky-300"
-                            title="Switch to chain view">
-                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h11m0 0l-3-3m3 3l-3 3M17 17H6m0 0l3 3m-3-3l3-3"></path>
-                        </svg>
-                    </button>
-                    <h2 id="hierarchy-mode-title" class="flex-1 text-center text-xs font-semibold text-slate-400 uppercase tracking-wider">Storage Hierarchy</h2>
-                    <span class="w-6 shrink-0" aria-hidden="true"></span>
-                </div>
-                <div id="chain-sort-row" class="hidden mb-2 flex-shrink-0 flex items-center justify-center gap-1 text-[14px] whitespace-nowrap">
-                    <span class="text-slate-300 shrink-0 mr-1">order by</span>
-                    <button type="button" data-metric="logical_live" onclick="setChainSortMetric('logical_live')"
-                            title="Logical live usage"
-                            class="chain-metric-btn px-1.5 py-0.5 text-sky-300 font-semibold">Live</button> |
-                    <button type="button" data-metric="logical_shared_clone" onclick="setChainSortMetric('logical_shared_clone')"
-                            title="Logical shared clone"
-                            class="chain-metric-btn px-1.5 py-0.5 text-slate-400 hover:text-sky-300">Clone</button> |
-                    <button type="button" data-metric="physical_peg" onclick="setChainSortMetric('physical_peg')"
-                            title="PEG"
-                            class="chain-metric-btn px-1.5 py-0.5 text-slate-400 hover:text-sky-300">PEG</button>
+                    <h2 class="flex-1 text-center text-xs font-semibold text-slate-400 uppercase tracking-wider">Storage Hierarchy</h2>
                 </div>
                 <div id="hierarchy-tree-container" class="virtual-tree flex-1 overflow-y-auto overflow-x-hidden bg-slate-950 rounded border border-slate-800 font-sans">
                     <p class="text-xs text-slate-500 italic text-center p-2">No storage pool loaded.</p>
@@ -545,7 +561,7 @@
             <!-- Middle Inspector Section -->
             <div id="inspector-wrapper" class="flex-1 flex flex-col min-h-[100px] mb-2 min-w-0 overflow-hidden flex-shrink-0">
                 <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 flex-shrink-0 text-center">Inspector</h2>
-                <div id="inspector" class="flex-1 bg-slate-950 p-3 rounded-lg border border-slate-800 text-xs space-y-2 overflow-y-auto transition-all duration-200 custom-scrollbar">
+                <div id="inspector" class="flex-1 bg-slate-950 p-3 rounded-lg border border-slate-800 text-xs space-y-2 overflow-y-auto overflow-x-hidden transition-all duration-200 custom-scrollbar min-w-0">
                     <p class="text-slate-500 text-center">Connect to a CVM or load an offline diagnostic log file.</p>
                 </div>
             </div>
@@ -605,11 +621,6 @@
     <script>
         let rawTreeData = null;
         let fullRootNode = null;
-        let hierarchyViewMode = "disk";
-        let chainSortMetric = "logical_live";
-        let savedChainExpandKeys = null;
-        let savedChainScrollTop = 0;
-        let pendingChainScrollRestore = null;
         const TREE_ROW_HEIGHT = 30;
         const TREE_OVERSCAN = 12;
         let treeExpandedKeys = new Set();
@@ -640,12 +651,6 @@
         let activeLegendFilter = null; 
         let currentDrawnNodes = [];
         let lastHoveredNode = null;
-        let sharedStorageModeByLineage = new Map(); // lineageId -> "physical" | "logical"
-        let sharedStorageBadgeHitBoxes = []; // [{ lineageId, x0, y0, x1, y1 }]
-        let sharedStorageAnimFrame = null;
-        let sharedStorageAnimToken = 0;
-        let lastSharedStorageBadgeToggleAt = 0;
-        const SHARED_STORAGE_TOGGLE_MS = 250;
         let loadedOfflineFileName = "";
         let loadedOfflineRawText = "";
         let loadedOfflineSections = [];
@@ -804,7 +809,7 @@ ncli_ctr = run_cmd("ncli container ls", timeout_sec=90)
 ncli_vm = run_cmd("ncli vm ls", timeout_sec=120)
 ncli_vg = run_cmd("ncli volume-group ls", timeout_sec=120)
 ncli_sp = run_cmd("ncli storagepool ls", timeout_sec=60)
-vdisk_cfg = run_binary("vdisk_config_printer", timeout_sec=120)
+vdisk_cfg = run_binary("vdisk_config_printer -skip_shell_vdisks", timeout_sec=120)
 collector_timing["core_query_sec"] = round(time.time() - t0, 3)
 
 print("[2/8] Collecting per-container nfs_ls sections...")
@@ -869,10 +874,14 @@ print("[5/8] Querying curator chain usage...")
 t0 = time.time()
 curator_chain_out = run_curator_chain_usage(raw_chain_ids, chunk_size=CURATOR_CHAIN_CHUNK)
 collector_timing["curator_chain_sec"] = round(time.time() - t0, 3)
-print("[6/8] Querying curator garbage report...")
+print("[6/9] Querying curator garbage report...")
 t0 = time.time()
 curator_garbage_out = run_binary("curator_cli display_garbage_report", timeout_sec=180)
 collector_timing["curator_garbage_sec"] = round(time.time() - t0, 3)
+print("[7/9] Querying curator data reduction report...")
+t0 = time.time()
+curator_data_reduction_out = run_binary("curator_cli display_data_reduction_report", timeout_sec=180)
+collector_timing["curator_data_reduction_sec"] = round(time.time() - t0, 3)
 collector_timing["container_count"] = len(container_names)
 collector_timing["vdisk_count"] = len(raw_vdisk_ids)
 collector_timing["chain_count"] = len(raw_chain_ids)
@@ -882,7 +891,7 @@ collector_timing["collector_workers"] = {"nfs": NFS_WORKERS, "curator": CURATOR_
 collector_timing["collector_chunk"] = {"vdisk": CURATOR_VDISK_CHUNK, "chain": CURATOR_CHAIN_CHUNK, "retry": CURATOR_RETRY_CHUNK}
 
 out_filename = "vdisk_sniffer_offline.log"
-print("[7/8] Writing output to %s..." % out_filename)
+print("[8/9] Writing output to %s..." % out_filename)
 with open(out_filename, "w") as f:
     f.write("===VDISK_CFG_START===\n" + vdisk_cfg + "\n")
     f.write("===NCLI_SP_START===\n" + ncli_sp + "\n")
@@ -893,9 +902,10 @@ with open(out_filename, "w") as f:
     f.write("===CURATOR_START===\n" + curator_out + "\n")
     f.write("===CURATOR_CHAIN_USAGE_START===\n" + curator_chain_out + "\n")
     f.write("===CURATOR_GARBAGE_START===\n" + curator_garbage_out + "\n")
+    f.write("===CURATOR_DATA_REDUCTION_START===\n" + curator_data_reduction_out + "\n")
     f.write("===COLLECTOR_TIMING_START===\n" + json.dumps(collector_timing) + "\n")
 
-print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
+print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
             function showSuccess() {
                 const btn = document.getElementById("copy-script-btn");
@@ -1019,20 +1029,24 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             freeSpace: '#2d5a27',
             pendingDeletion: '#881337',
             recycleBin: '#b45309',
-            vm: '#937f53',
-            vg: '#581c87',
+            vm: '#228BE6',
+            vg: '#845EF7',
             container: '#2e1065',
-            snapshots: '#0f766e',
-            sharedClone: '#0284c7',
-            baseShare: '#6366f1',
-            baseShareBug: '#dc2626',
-            explicitReserve: '#14b8a6',
-            thickProv: '#31af40',
+            snapshots: '#0CA678',
+            sharedClone: '#15AABF',
+            sharedSnapshots: '#0CA678',
+            exclusiveStorage: '#FF7B29',
+            nonExclusiveUsage: '#647A96',
+            liveVdisks: '#FF7B29',
+            snapshotVdisks: '#0CA678',
+            baseShare: '#15AABF',
+            explicitReserve: '#38D9A9',
+            thickProv: '#66C83A',
             otherVDisks: '#0369a1',
             vdisk: '#3f5765',
-            activeChain: '#f59e0b',
-            partialExtents: '#db2777',
-            totalGarbage: '#71717a'
+            activeChain: '#FCC419',
+            partialExtents: '#F03E86',
+            totalGarbage: '#5C6470'
         };
 
         let themeColors = { ...defaultThemeColors };
@@ -1051,7 +1065,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function loadThemeColors() {
             try {
-                const saved = localStorage.getItem("vdisk_sniffer_colors");
+                const saved = localStorage.getItem("vdisk_sniffer_colors_v2");
                 if (saved) themeColors = { ...defaultThemeColors, ...JSON.parse(saved) };
             } catch (e) {
                 themeColors = { ...defaultThemeColors };
@@ -1150,7 +1164,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         }
 
         function saveThemeColors() {
-            try { localStorage.setItem("vdisk_sniffer_colors", JSON.stringify(themeColors)); } catch (e) {}
+            try { localStorage.setItem("vdisk_sniffer_colors_v2", JSON.stringify(themeColors)); } catch (e) {}
             updateColorSwatches();
         }
 
@@ -1259,9 +1273,9 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 { key: "vm", label: "VMs" },
                 { key: "vg", label: "Volume Groups" },
                 { key: "snapshots", label: "Snapshots" },
-                { key: "sharedClone", label: "Shared VDisks" },
-                { key: "baseShare", label: "Base Share" },
-                { key: "baseShareBug", label: "Base Share Bug" },
+                { key: "sharedClone", label: "Shared Storage" },
+                { key: "nonExclusiveUsage", label: "Non-exclusive Usage" },
+                { key: "liveVdisks", label: "Live vDisks" },
                 { key: "explicitReserve", label: "Reserved Available Space" },
                 { key: "thickProv", label: "Thick Provisioned" },
                 { key: "activeChain", label: "Active Chain" },
@@ -1285,9 +1299,9 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 vm: "VMs",
                 vg: "Volume Groups",
                 snapshots: "Snapshots",
-                sharedClone: "Shared VDisks",
-                baseShare: "Base Share",
-                baseShareBug: "Base Share Bug",
+                sharedClone: "Shared Storage",
+                nonExclusiveUsage: "Non-exclusive Usage",
+                liveVdisks: "Live vDisks",
                 explicitReserve: "Reserved Available Space",
                 thickProv: "Thick Provisioned",
                 activeChain: "Active Chain",
@@ -1295,6 +1309,10 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 totalGarbage: "Total Garbage w/o PEG",
             };
             if (activeLegendFilter === "vdisk") activeLegendFilter = null;
+            // Dropped legend keys: clear stale filter selection.
+            if (["sharedSnapshots", "exclusiveStorage", "snapshotVdisks", "baseShare"].includes(activeLegendFilter)) {
+                activeLegendFilter = null;
+            }
             const activeColor = activeLegendFilter ? (themeColors[activeLegendFilter] || "#cbd5e1") : "#cbd5e1";
             const btn = document.getElementById("legend-filter-button");
             const label = document.getElementById("legend-filter-label");
@@ -1319,195 +1337,10 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (!info) return null;
             const direct = String(info.lineage_id || "").trim();
             if (direct) return direct;
-            // Shared storage blocks are named by lineage_id.
-            if (info.is_shared_parent_vdisk) {
-                const byName = String(info.name || "").trim();
-                if (byName) return byName;
-            }
-            return null;
-        }
-
-        function getSharedStorageLogicalBytes(info) {
-            if (!info) return 0;
-            const terms = info.shared_formula_terms || {};
-            const candidates = [
-                info.logical_shared_storage_bytes,
-                info.shared_clone_usage_bytes,
-                terms.family_max_logical_shared_clone,
-                terms.logical_shared_storage,
-                terms.logical_shared_clone,
-            ];
-            for (const c of candidates) {
-                const n = Number(c);
-                if (Number.isFinite(n) && n > 0) return Math.trunc(n);
-            }
-            return 0;
-        }
-
-        function getSharedStoragePhysicalBytes(info) {
-            if (!info) return 0;
-            const terms = info.shared_formula_terms || {};
-            const candidates = [
-                info.physical_shared_storage_bytes,
-                terms.physical_shared_storage,
-            ];
-            for (const c of candidates) {
-                const n = Number(c);
-                if (Number.isFinite(n) && n > 0) return Math.trunc(n);
-            }
-            const logical = getSharedStorageLogicalBytes(info);
-            const rf = Number(info.replication_factor || terms.replication_factor || 2) || 2;
-            const compression = Number(info.compression_ratio || terms.compression_ratio || 1) || 1;
-            if (logical <= 0 || compression <= 0) return 0;
-            return Math.trunc((logical * rf) / compression);
-        }
-
-        function getSharedStorageModeForInfo(info) {
-            const lid = resolveNodeLineageId(info);
-            if (lid && sharedStorageModeByLineage.has(lid)) {
-                return sharedStorageModeByLineage.get(lid) === "logical" ? "logical" : "physical";
-            }
-            const mode = String(info && info.shared_storage_mode || "physical").toLowerCase();
-            return mode === "logical" ? "logical" : "physical";
-        }
-
-        function sharedStorageDisplayBytes(info, mode = null) {
-            const m = mode || getSharedStorageModeForInfo(info);
-            return m === "logical" ? getSharedStorageLogicalBytes(info) : getSharedStoragePhysicalBytes(info);
-        }
-
-        function sharedStorageFormulaLabel(info, mode = null) {
-            const m = mode || getSharedStorageModeForInfo(info);
-            const terms = (info && info.shared_formula_terms) || {};
-            if (m === "logical") {
-                return terms.logical_formula || "family_max_logical_shared_clone";
-            }
-            return terms.physical_formula || "(family_max_logical_shared_clone × RF) / compression";
-        }
-
-        function applySharedStorageDisplayMode(info, mode, layoutBytes = null) {
-            if (!info || !info.is_shared_parent_vdisk) return;
-            const m = mode === "logical" ? "logical" : "physical";
-            const logical = getSharedStorageLogicalBytes(info);
-            const physical = getSharedStoragePhysicalBytes(info);
-            const display = layoutBytes != null
-                ? Math.max(0, Math.trunc(Number(layoutBytes) || 0))
-                : (m === "logical" ? logical : physical);
-            const areaBytes = display > 0 ? display : 1;
-            info.shared_storage_mode = m;
-            // Layout-only: change value/size for this lineage tile. Do not touch parent
-            // aggregate_exclusive_bytes / container totals (those stay Physical-sized).
-            info.value = areaBytes;
-            info.real_bytes = display;
-            info.shared_storage_bytes = display;
-            info.formatted_size = formatBytes(display);
-            info.logical_shared_storage_bytes = logical;
-            info.physical_shared_storage_bytes = physical;
-            info.formatted_logical_shared_storage = formatBytes(logical);
-            info.formatted_physical_shared_storage = formatBytes(physical);
-            info.shared_formula_source = m === "logical"
-                ? "family_max_logical_shared_clone"
-                : "logical_shared_clone_x_rf_div_compression";
-            info.display_source = info.shared_formula_source;
-        }
-
-        function syncSharedStorageModesInTree(root = fullRootNode) {
-            if (!root) return;
-            root.each(n => {
-                const data = n.data;
-                if (!data || !data.is_shared_parent_vdisk) return;
-                applySharedStorageDisplayMode(data, getSharedStorageModeForInfo(data));
-            });
-        }
-
-        function setSharedStorageMode(lineageId, mode, { animate = true, inspectAfter = true } = {}) {
-            const lid = String(lineageId || "").trim();
-            if (!lid) return;
-            const next = mode === "logical" ? "logical" : "physical";
-            const prev = sharedStorageModeByLineage.has(lid)
-                ? (sharedStorageModeByLineage.get(lid) === "logical" ? "logical" : "physical")
-                : "physical";
-            if (prev === next && !animate) {
-                syncSharedStorageModesInTree();
-                if (currentHierarchyNode) renderSpaceSnifferView(currentHierarchyNode);
-                return;
-            }
-            sharedStorageModeByLineage.set(lid, next);
-
-            const targets = [];
-            if (fullRootNode) {
-                fullRootNode.each(n => {
-                    if (n.data && n.data.is_shared_parent_vdisk && resolveNodeLineageId(n.data) === lid) {
-                        targets.push(n.data);
-                    }
-                });
-            }
-            if (!targets.length) return;
-
-            const fromBytes = sharedStorageDisplayBytes(targets[0], prev);
-            const toBytes = sharedStorageDisplayBytes(targets[0], next);
-
-            const finish = () => {
-                targets.forEach(data => applySharedStorageDisplayMode(data, next));
-                if (currentHierarchyNode) renderSpaceSnifferView(currentHierarchyNode);
-                if (inspectAfter) {
-                    const diskNode = findDiskNodeByData(targets[0]);
-                    if (diskNode) {
-                        inspectNode(diskNode);
-                        syncTreeHighlight(diskNode);
-                    }
-                }
-            };
-
-            if (!animate || fromBytes === toBytes || !currentHierarchyNode) {
-                finish();
-                return;
-            }
-
-            if (sharedStorageAnimFrame) {
-                cancelAnimationFrame(sharedStorageAnimFrame);
-                sharedStorageAnimFrame = null;
-            }
-            const token = ++sharedStorageAnimToken;
-            const start = performance.now();
-            const step = (now) => {
-                if (token !== sharedStorageAnimToken) return;
-                const t = Math.min(1, (now - start) / SHARED_STORAGE_TOGGLE_MS);
-                const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-                const layoutBytes = Math.round(fromBytes + (toBytes - fromBytes) * eased);
-                targets.forEach(data => applySharedStorageDisplayMode(data, next, layoutBytes));
-                if (currentHierarchyNode) renderSpaceSnifferView(currentHierarchyNode);
-                if (t < 1) {
-                    sharedStorageAnimFrame = requestAnimationFrame(step);
-                } else {
-                    sharedStorageAnimFrame = null;
-                    finish();
-                }
-            };
-            sharedStorageAnimFrame = requestAnimationFrame(step);
-        }
-
-        function toggleSharedStorageMode(info, opts = {}) {
-            if (!info || !info.is_shared_parent_vdisk) return;
-            const lid = resolveNodeLineageId(info);
-            if (!lid) return;
-            const cur = getSharedStorageModeForInfo(info);
-            setSharedStorageMode(lid, cur === "logical" ? "physical" : "logical", opts);
-        }
-
-        function toggleSharedStorageModeByLineage(lineageId) {
-            const lid = String(lineageId || "").trim();
-            if (!lid) return;
-            const cur = sharedStorageModeByLineage.has(lid)
-                ? (sharedStorageModeByLineage.get(lid) === "logical" ? "logical" : "physical")
-                : "physical";
-            setSharedStorageMode(lid, cur === "logical" ? "physical" : "logical");
-        }
-
-        function hitTestSharedStorageBadge(x, y) {
-            for (let i = sharedStorageBadgeHitBoxes.length - 1; i >= 0; i--) {
-                const b = sharedStorageBadgeHitBoxes[i];
-                if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return b;
+            if (info.is_family_shared_clone_block || info.is_shared_parent_vdisk || info.is_shared_snapshots_block
+                || info.is_mapped_exclusive_block || info.is_chain_exclusive_node) {
+                const byChain = String(info.chain_id || info.root_chain_id || "").trim();
+                if (byChain) return byChain;
             }
             return null;
         }
@@ -1530,19 +1363,47 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return false;
         }
 
+        function isVdiskMutabilityNa(data) {
+            if (!data || data.vdisk_id === undefined || data.vdisk_id === null) return false;
+            const mut = String(data.mutability_state ?? "").trim().toLowerCase();
+            return !mut || mut === "n/a" || mut === "na" || mut === "none"
+                || mut === "null" || mut === "undefined";
+        }
+
+        function resolveVdiskMutabilityCategory(data) {
+            if (!data || data.vdisk_id === undefined || data.vdisk_id === null) return null;
+            const mut = String(data.mutability_state ?? "").trim();
+            const mutLower = mut.toLowerCase();
+            // Immutable snapshot variants → Snapshots legend.
+            if (mut === "kImmutable" || mut === "kImmutableSnapshot"
+                || mutLower === "kimmutablesnapshot" || mutLower === "kimmutable") {
+                return "snapshots";
+            }
+            // Live vDisks legend: Mutability n/a (or missing) only.
+            if (isVdiskMutabilityNa(data)) return "liveVdisks";
+            return null;
+        }
+
         function getMappedEntityCategory(data) {
             if (data && data.is_partial_extents_block) return "partialExtents";
             if (data && data.is_total_garbage_block) return "totalGarbage";
-            if (data && data.is_base_share_block) return data.base_share_bug ? "baseShareBug" : "baseShare";
-            if (data && (data.is_shared_parent_vdisk || data.is_shared_clone_block)) return "sharedClone";
+            if (data && data.is_non_exclusive_usage_block) return "nonExclusiveUsage";
+            if (data && data.is_base_share_block) return "sharedClone";
+            if (data && (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Shared Snapshots")) return "snapshots";
+            if (data && (data.is_mapped_exclusive_block || data.is_exclusive_storage_group || data.name === "Exclusive Storage")) return "otherVDisks";
+            if (data && (data.is_family_shared_clone_block || data.is_shared_parent_vdisk || data.is_shared_storage_block || data.is_shared_clone_block)) return "sharedClone";
             const mapped = String((data && data.mapped_entity_name) || data.name || "");
             if (mapped.startsWith("VM:")) return "vm";
             if (mapped.startsWith("VG:")) return "vg";
-            if (mapped === "Snapshots") return "snapshots";
-            if (mapped === "Base Share") return "baseShare";
+            if (mapped === "Snapshots" || mapped === "Snapshot vDisks" || mapped === "Shared Snapshots") return "snapshots";
+            if (mapped === "Exclusive Storage") return "otherVDisks";
+            if (mapped === "Live vDisks") return "liveVdisks";
+            if (mapped === "Base Share") return "sharedClone";
+            if (mapped === "Non-exclusive Usage") return "nonExclusiveUsage";
             if (mapped === "Partial Extents") return "partialExtents";
             if (mapped === "Total Garbage w/o PEG") return "totalGarbage";
             if (mapped === "Shared Storage" || mapped.startsWith("Root VDisk-Chain-") || mapped.startsWith("Lineage ")) return "sharedClone";
+            if (mapped === "Unmapped Chains") return "otherVDisks";
             if (mapped === "Reserved Available Space") return "explicitReserve";
             if (mapped === "Recycle Bin") return "recycleBin";
             if (mapped.includes("Pending Deletion") || mapped.includes("to_remove")) return "pendingDeletion";
@@ -1553,12 +1414,20 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         function getLegendCategory(d) {
             const data = d.data;
             if (isActiveLineageHighlight(data)) return 'activeChain';
-            if (data.is_shared_parent_vdisk || data.name === "Shared Storage") return 'sharedClone';
-            if (data.is_base_share_block || (data.name && String(data.name).startsWith("Base Share"))) {
-                if (data.base_share_bug) return 'baseShareBug';
-                if (data.is_base_share_block && activeChainId && String(data.chain_id) === String(activeChainId)) return 'activeChain';
-                return 'baseShare';
-            }
+            if (data.is_recycle_bin_group || data.is_in_recycle_bin || (data.name && data.name === "Recycle Bin")) return 'recycleBin';
+            if (data.is_to_remove || (data.name && (data.name.includes("to_remove") || data.name.includes("Pending Deletion")))) return 'pendingDeletion';
+            const mutCategory = resolveVdiskMutabilityCategory(data);
+            if (mutCategory) return mutCategory;
+            if (data.is_non_exclusive_usage_block || data.name === "Non-exclusive Usage") return 'nonExclusiveUsage';
+            if (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Shared Snapshots") return 'snapshots';
+            if (data.is_mapped_exclusive_block || data.is_exclusive_storage_group || data.name === "Exclusive Storage") return 'otherVDisks';
+            if (data.is_chain_exclusive_node) return 'otherVDisks';
+            if (data.is_family_shared_clone_block || data.is_shared_parent_vdisk || data.is_shared_storage_block || data.is_shared_storage_group || data.name === "Shared Storage") return 'sharedClone';
+            if (data.is_base_share_block || data.name === "Base Share" || data.is_base_share_group) return 'sharedClone';
+            if (data.is_unmapped_chain || data.is_unmapped_chain_folder || data.name === "Unmapped Chains") return 'otherVDisks';
+            // Folder label is not a Mutability:n/a vdisk — do not treat as Live vDisks legend match.
+            if (data.is_live_vdisks_group || data.name === "Live vDisks") return 'otherVDisks';
+            if (data.is_snapshot_vdisks_group || data.name === "Snapshot vDisks") return 'snapshots';
             if (data.is_partial_extents_block || data.name === "Partial Extents") return 'partialExtents';
             if (data.is_total_garbage_block || data.name === "Total Garbage w/o PEG") return 'totalGarbage';
             if (data.is_explicit_reserve_block || data.name === "Reserved Available Space") return 'explicitReserve';
@@ -1571,8 +1440,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 return 'sharedClone'; 
             }
             if (data.is_free) return 'freeSpace';
-            if (data.is_in_recycle_bin || (data.name && data.name === "Recycle Bin")) return 'recycleBin';
-            if (data.is_to_remove || (data.name && (data.name.includes("to_remove") || data.name.includes("Pending Deletion")))) return 'pendingDeletion';
             if (data.name && data.name.startsWith("VM:")) return 'vm';
             if (data.name && data.name.startsWith("VG:")) return 'vg';
             if (data.name && data.name.includes("Other VDisks")) return 'otherVDisks';
@@ -1585,6 +1452,10 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         }
 
         function nodeOrAncestorMatchesCategory(d, targetCategory) {
+            // Live vDisks legend: exact Mutability n/a vdisk tiles only (no parent/group match).
+            if (targetCategory === "liveVdisks") {
+                return !!(d && d.data && isVdiskMutabilityNa(d.data));
+            }
             let curr = d;
             while (curr) {
                 if (getLegendCategory(curr) === targetCategory) return true;
@@ -1595,16 +1466,35 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function getEntityColor(data) {
             if (isActiveLineageHighlight(data)) return themeColors.activeChain;
-            if (data.is_shared_parent_vdisk || data.name === "Shared Storage") return themeColors.sharedClone;
-            if (data.is_base_share_block || (data.name && String(data.name).startsWith("Base Share"))) {
-                if (data.base_share_bug) return themeColors.baseShareBug;
-                if (data.is_base_share_block && activeChainId && String(data.chain_id) === String(activeChainId)) return themeColors.activeChain;
-                return themeColors.baseShare;
+            if (data.is_recycle_bin_group || data.is_in_recycle_bin || (data.name && data.name === "Recycle Bin")) return themeColors.recycleBin;
+            if (data.is_to_remove || (data.name && data.name.includes("to_remove")) || (data.name && data.name.includes("Pending Deletion"))) return themeColors.pendingDeletion;
+            const mutCategory = resolveVdiskMutabilityCategory(data);
+            if (mutCategory && themeColors[mutCategory]) return themeColors[mutCategory];
+            // kMutable (and similar) keep Live color, but Live legend only matches Mutability n/a.
+            if (data.vdisk_id !== undefined && data.vdisk_id !== null) {
+                const mut = String(data.mutability_state ?? "").trim();
+                const mutLower = mut.toLowerCase();
+                if (mut === "kMutable" || (mutLower.includes("mutable") && !mutLower.includes("immutable"))) {
+                    return themeColors.liveVdisks;
+                }
             }
+            if (data.is_non_exclusive_usage_block || data.name === "Non-exclusive Usage") return themeColors.nonExclusiveUsage;
+            if (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Shared Snapshots") return themeColors.snapshots;
+            if (data.is_mapped_exclusive_block || data.is_exclusive_storage_group || data.name === "Exclusive Storage") return themeColors.liveVdisks;
+            if (data.is_chain_exclusive_node) return themeColors.liveVdisks;
+            if (data.is_family_shared_clone_block || data.is_shared_parent_vdisk || data.is_shared_storage_block || data.is_shared_storage_group || data.name === "Shared Storage") return themeColors.sharedClone;
+            if (data.is_base_share_block || data.name === "Base Share" || data.is_base_share_group) return themeColors.sharedClone;
+            if (data.is_unmapped_chain || data.is_unmapped_chain_folder || data.name === "Unmapped Chains") return themeColors.otherVDisks;
+            if (data.is_live_vdisks_group || data.name === "Live vDisks") return themeColors.liveVdisks;
+            if (data.is_snapshot_vdisks_group || data.name === "Snapshot vDisks") return themeColors.snapshots;
             if (data.is_partial_extents_block || data.name === "Partial Extents") return themeColors.partialExtents;
             if (data.is_total_garbage_block || data.name === "Total Garbage w/o PEG") return themeColors.totalGarbage;
             if (data.is_explicit_reserve_block || data.name === "Reserved Available Space") return themeColors.explicitReserve;
-            if (data.is_thick_prov_vdisk || data.is_thick_prov_block || data.name === "Thick Provisioned") return themeColors.thickProv;
+            // Thick color only for non-vdisk thick blocks; vdisk leaves use mutability above.
+            if ((data.is_thick_prov_block || data.name === "Thick Provisioned") && (data.vdisk_id === undefined || data.vdisk_id === null)) {
+                return themeColors.thickProv;
+            }
+            if (data.is_thick_prov_vdisk && (data.vdisk_id === undefined || data.vdisk_id === null)) return themeColors.thickProv;
             if (data.is_shared_clone_block) {
                 const matchesRoot = activeChainId && String(data.chain_id) === String(activeChainId);
                 const matchesMember = data.member_chain_ids && activeChainId && data.member_chain_ids.some(cid => String(cid) === String(activeChainId));
@@ -1613,8 +1503,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 return themeColors.sharedClone;
             }
             if (data.is_free) return themeColors.freeSpace;
-            if (data.is_in_recycle_bin || (data.name && data.name === "Recycle Bin")) return themeColors.recycleBin;
-            if (data.is_to_remove || (data.name && data.name.includes("to_remove")) || (data.name && data.name.includes("Pending Deletion"))) return themeColors.pendingDeletion;
             if (data.name && data.name.startsWith("VM:")) return themeColors.vm;
             if (data.name && data.name.startsWith("VG:")) return themeColors.vg;
             if (data.name && data.name.includes("Other VDisks")) return themeColors.otherVDisks;
@@ -2064,9 +1952,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (searching) document.getElementById("search-stats").textContent = `Found ${matchCount} matching entities.`;
             else document.getElementById("search-stats").textContent = "";
 
-            const sidebarRoot = buildSidebarHierarchyRoot() || fullRootNode;
-            if (sidebarRoot !== fullRootNode) markSearchMatches(sidebarRoot, searching, query, timeFilter);
-            renderHierarchyTree(sidebarRoot, searching);
+            renderHierarchyTree(fullRootNode, searching);
             
             if (currentHierarchyNode) renderSpaceSnifferView(currentHierarchyNode);
         }
@@ -2166,8 +2052,11 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function inspectorCopyValue(info) {
             if (!info) return "";
-            if (info.is_chain_hierarchy_node || info.is_base_share_block) {
-                return String(info.chain_id || info.name || "").trim();
+            if (info.is_chain_hierarchy_node || info.is_base_share_block || info.is_shared_parent_vdisk
+                || info.is_non_exclusive_usage_block || info.is_unmapped_chain || info.is_chain_usage_block
+                || info.is_mapped_exclusive_block || info.is_exclusive_storage_group || info.is_chain_exclusive_node
+                || info.is_shared_snapshots_block || info.is_family_shared_clone_block || info.is_shared_clone_block) {
+                return String(info.chain_id || info.root_chain_id || info.name || "").trim();
             }
             if (info.vdisk_id !== undefined && info.vdisk_id !== null && String(info.vdisk_id).trim() !== "" && !info.is_shared_parent_vdisk && !info.is_shared_clone_block) {
                 return String(info.vdisk_id).trim();
@@ -2250,6 +2139,130 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 .replace(/>/g, "&gt;")
                 .replace(/"/g, "&quot;")
                 .replace(/'/g, "&#39;");
+        }
+
+        function inspectorEllipsisValue(value, extraClass = "") {
+            const text = valOrNa(value);
+            const safe = escapeHtml(text);
+            return `<span class="font-mono inspector-ellipsis inspector-kv-value ${extraClass}" title="${safe}">${safe}</span>`;
+        }
+
+        function inspectorKvRow(label, valueHtml) {
+            return `<div class="inspector-kv"><span class="text-slate-400 inspector-kv-label">${label}</span>${valueHtml}</div>`;
+        }
+
+        function inspectorFormulaRow(label, value, valueClass = "text-cyan-300 text-[10px]") {
+            if (value === undefined || value === null || String(value).trim() === "") return "";
+            return inspectorKvRow(label, inspectorEllipsisValue(value, valueClass));
+        }
+
+        function inspectorPlainValue(value, extraClass = "text-slate-200") {
+            const text = valOrNa(value);
+            if (text === "n/a" || text === "") {
+                return `<span class="font-mono text-slate-500 inspector-kv-value">n/a</span>`;
+            }
+            return `<span class="font-mono ${extraClass} inspector-kv-value break-words text-right min-w-0">${escapeHtml(text)}</span>`;
+        }
+
+        function formatContainerFieldDisplay(raw, bytes) {
+            const fromBytes = Number(bytes);
+            if (Number.isFinite(fromBytes) && fromBytes >= 0) return formatBytes(fromBytes);
+            const text = raw !== undefined && raw !== null ? String(raw).trim() : "";
+            if (text) {
+                const m = text.match(/\(([\d,]+)\s*bytes\)/i);
+                if (m) {
+                    const parsed = Number(m[1].replace(/,/g, ""));
+                    if (Number.isFinite(parsed) && parsed >= 0) return formatBytes(parsed);
+                }
+            }
+            return text || "n/a";
+        }
+
+        function renderContainerInspectorCard(info) {
+            if (!info) return "";
+            const rows = [
+                ["Name", info.name],
+                ["Id", info.container_id_full || info.container_id],
+                ["Used", formatContainerFieldDisplay(info.container_used_space_physical, info.container_used_space_physical_bytes)],
+                ["Explicit Res. (Logical)", formatContainerFieldDisplay(info.explicit_res_logical, info.explicit_res_logical_bytes)],
+                ["Thick Prov. (Logical)", formatContainerFieldDisplay(info.thick_prov_logical, info.thick_prov_logical_bytes)],
+                ["Replication Factor", info.replication_factor],
+                ["Oplog Replication Factor", info.oplog_replication_factor],
+                ["NFS Whitelist Inherited", info.nfs_whitelist_inherited],
+                ["Container NFS Whitelist", info.container_nfs_whitelist],
+                ["Compression", info.compression],
+                ["Compression Delay", info.compression_delay],
+                ["Fingerprint On Write", info.fingerprint_on_write],
+                ["On-Disk Dedup", info.on_disk_dedup],
+                ["Erasure Code", info.erasure_code],
+                ["Placement Policy Name", info.placement_policy_name],
+                ["Software Encryption", info.software_encryption],
+            ];
+            if (info.explicit_res_logical_residual_bytes !== undefined) {
+                rows.push(["Reserved Available Space", formatBytes(info.explicit_res_logical_residual_bytes || 0)]);
+            }
+
+            const propsHtml = rows.map(([label, value]) => {
+                const long = String(value || "").length > 42;
+                if (long) return inspectorFormulaRow(label + ":", value, "text-slate-200 text-[10px]");
+                return inspectorKvRow(label + ":", inspectorPlainValue(value));
+            }).join("");
+
+            const techniques = Array.isArray(info.dataReductionReport) ? info.dataReductionReport : [];
+            const ratios = info.dataReductionRatios || {};
+            let reductionHtml = "";
+            if (techniques.length) {
+                reductionHtml = `
+                    <div class="mt-2 overflow-x-auto custom-scrollbar">
+                        <table class="w-full text-[10px] font-mono border-collapse min-w-[420px]">
+                            <thead>
+                                <tr class="text-slate-400 border-b border-slate-700">
+                                    <th class="text-left py-1 pr-2 font-medium">Technique</th>
+                                    <th class="text-right py-1 px-1 font-medium">Pre</th>
+                                    <th class="text-right py-1 px-1 font-medium">Post</th>
+                                    <th class="text-right py-1 px-1 font-medium">Saved</th>
+                                    <th class="text-right py-1 pl-1 font-medium">Ratio</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${techniques.map(row => `
+                                    <tr class="border-b border-slate-800/80">
+                                        <td class="py-1 pr-2 text-sky-300 whitespace-nowrap">${escapeHtml(row.technique || row.key || "n/a")}</td>
+                                        <td class="py-1 px-1 text-right text-slate-200 whitespace-nowrap">${escapeHtml(row.pre || "n/a")}</td>
+                                        <td class="py-1 px-1 text-right text-slate-200 whitespace-nowrap">${escapeHtml(row.post || "n/a")}</td>
+                                        <td class="py-1 px-1 text-right text-emerald-300 whitespace-nowrap">${escapeHtml(row.saved || "n/a")}</td>
+                                        <td class="py-1 pl-1 text-right text-amber-300 font-bold whitespace-nowrap">${escapeHtml(String(row.ratio != null ? row.ratio : "n/a"))}</td>
+                                    </tr>
+                                `).join("")}
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+            } else if (ratios && Object.keys(ratios).length) {
+                reductionHtml = `
+                    <div class="mt-1 space-y-1">
+                        ${inspectorKvRow("Clone:", inspectorPlainValue(ratios.clone, "text-amber-300"))}
+                        ${inspectorKvRow("Snapshot:", inspectorPlainValue(ratios.snapshot, "text-amber-300"))}
+                        ${inspectorKvRow("Dedup:", inspectorPlainValue(ratios.dedup, "text-amber-300"))}
+                        ${inspectorKvRow("Compression:", inspectorPlainValue(ratios.compression, "text-amber-300"))}
+                        ${inspectorKvRow("Erasure Coding:", inspectorPlainValue(ratios.erasureCoding, "text-amber-300"))}
+                    </div>
+                `;
+            } else {
+                reductionHtml = `<div class="text-[10px] text-slate-500 italic mt-1">No data reduction report for this container.</div>`;
+            }
+
+            return `
+                <div class="mt-2 p-2.5 bg-slate-950/70 border border-violet-500/40 rounded-lg space-y-1.5 font-sans inspector-card overflow-hidden">
+                    <div class="text-xs font-bold text-violet-300 border-b border-slate-800 pb-1">Container Properties</div>
+                    ${propsHtml}
+                </div>
+                <div class="mt-2 p-2.5 bg-slate-950/70 border border-cyan-500/40 rounded-lg space-y-1.5 font-sans inspector-card overflow-hidden">
+                    <div class="text-xs font-bold text-cyan-300 border-b border-slate-800 pb-1">Data Reduction Report</div>
+                    <div class="text-[10px] text-slate-500">Source: curator_cli display_data_reduction_report</div>
+                    ${reductionHtml}
+                </div>
+            `;
         }
 
         function parseKeyValueProtoBlocks(content, startKey) {
@@ -2748,18 +2761,48 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             panel.classList.add("translate-y-full");
         }
 
+        function formatBytesParts(bytes) {
+            if (!bytes || bytes <= 0) return { value: "0.00", unit: "KiB" };
+            const val = Number(bytes);
+            if (val < 1024 * 1024) return { value: (val / 1024).toFixed(2), unit: "KiB" };
+            if (val < 1024 * 1024 * 1024) return { value: (val / (1024 * 1024)).toFixed(2), unit: "MiB" };
+            if (val < 1024 * 1024 * 1024 * 1024) return { value: (val / (1024 * 1024 * 1024)).toFixed(2), unit: "GiB" };
+            return { value: (val / (1024 * 1024 * 1024 * 1024)).toFixed(2), unit: "TiB" };
+        }
+
         function formatBytes(bytes) {
-            const raw = Number(bytes);
-            if (!Number.isFinite(raw) || raw === 0) return "0 KiB";
-            if (raw < 0) {
-                const positive = formatBytes(-raw);
-                return positive === "0 KiB" ? "0 KiB" : `-${positive}`;
+            const parts = formatBytesParts(bytes);
+            return `${parts.value} ${parts.unit}`;
+        }
+
+        // Compact units for chain hierarchy metrics: K / M / G / T.
+        function formatCompactBytes(bytes) {
+            const val = Number(bytes);
+            if (!Number.isFinite(val) || val <= 0) return "0";
+            const units = [
+                { suffix: "T", size: 1024 ** 4 },
+                { suffix: "G", size: 1024 ** 3 },
+                { suffix: "M", size: 1024 ** 2 },
+                { suffix: "K", size: 1024 },
+            ];
+            for (const unit of units) {
+                if (val >= unit.size) {
+                    const scaled = val / unit.size;
+                    const text = scaled >= 10 ? scaled.toFixed(0) : scaled.toFixed(1).replace(/\.0$/, "");
+                    return `${text}${unit.suffix}`;
+                }
             }
-            const val = raw;
-            if (val < 1024 * 1024) return (val / 1024).toFixed(2) + " KiB";
-            if (val < 1024 * 1024 * 1024) return (val / (1024 * 1024)).toFixed(2) + " MiB";
-            if (val < 1024 * 1024 * 1024 * 1024) return (val / (1024 * 1024 * 1024)).toFixed(2) + " GiB";
-            return (val / (1024 * 1024 * 1024 * 1024)).toFixed(2) + " TiB";
+            return String(Math.round(val));
+        }
+
+        // excl / exclSnap  live / clone (raw curator chain metrics).
+        function formatChainQuadMetrics(stats) {
+            const s = stats || {};
+            const excl = formatCompactBytes(s.logical_exclusive || 0);
+            const exclSnap = formatCompactBytes(s.logical_exclusive_snapshot || 0);
+            const live = formatCompactBytes(s.logical_live || 0);
+            const clone = formatCompactBytes(s.logical_shared_clone || 0);
+            return `${excl} / ${exclSnap} / ${live} / ${clone}`;
         }
 
         function formatUsecsToLocalTime(usecs) {
@@ -2883,12 +2926,10 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
                 overlay.classList.add("hidden");
                 rawTreeData = data.tree;
-                sharedStorageModeByLineage.clear();
                 
                 fullRootNode = d3.hierarchy(rawTreeData)
                     .sum(d => d.value || 0)
-                    .sort((a, b) => b.value - a.value);
-                syncSharedStorageModesInTree(fullRootNode);
+                    .sort(treemapHierarchySort);
                 rebuildLineageIndexes();
                 resetHierarchyTreeState();
                 
@@ -2916,9 +2957,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function resetHierarchyTreeState() {
             treeExpandedKeys = new Set();
-            savedChainExpandKeys = null;
-            savedChainScrollTop = 0;
-            pendingChainScrollRestore = null;
             selectedTreeExpandKey = null;
             virtualFlatRows = [];
             virtualTreeRoot = null;
@@ -2928,12 +2966,10 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function applyScanTreeData(data) {
             rawTreeData = data.tree;
-            sharedStorageModeByLineage.clear();
 
             fullRootNode = d3.hierarchy(rawTreeData)
                 .sum(d => d.value || 0)
-                .sort((a, b) => b.value - a.value);
-            syncSharedStorageModesInTree(fullRootNode);
+                .sort(treemapHierarchySort);
             rebuildLineageIndexes();
             resetHierarchyTreeState();
 
@@ -3073,8 +3109,14 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 if (data.is_chain_hierarchy_node) part = `chain:${data.chain_id || ""}`;
                 else if (data.is_unmapped_chain_folder) part = "unmapped";
                 else if (data.is_base_share_block) part = `bs:${data.chain_id || data.name || ""}`;
-                else if (data.is_shared_clone_block) part = `sclone:${data.chain_id || data.name || ""}`;
-                else if (data.is_shared_parent_vdisk) part = `shared:${resolveNodeLineageId(data) || data.chain_id || data.name || ""}`;
+                else if (data.is_family_shared_clone_block || data.is_shared_clone_block) part = `sclone:${data.chain_id || data.name || ""}`;
+                else if (data.is_shared_snapshots_block) part = `ssnap:${data.chain_id || data.name || ""}`;
+                else if (data.is_mapped_exclusive_block || data.is_exclusive_storage_group) part = `excl:${data.chain_id || data.name || ""}`;
+                else if (data.is_chain_exclusive_node) part = `cexcl:${data.chain_id || data.name || ""}`;
+                else if (data.is_non_exclusive_usage_block) part = `nex:${data.chain_id || data.name || ""}`;
+                else if (data.is_unmapped_chain) part = `unmap:${data.chain_id || data.name || ""}`;
+                else if (data.is_chain_usage_block) part = `cusage:${data.chain_id || data.name || ""}:${data.display_only ? "d" : "c"}`;
+                else if (data.is_shared_parent_vdisk) part = `shared:${data.chain_id || data.root_chain_id || data.name || ""}`;
                 else if (data.vdisk_id !== undefined && data.vdisk_id !== null && String(data.vdisk_id).trim() !== "") part = `vd:${data.vdisk_id}`;
                 else if (data.container_id !== undefined && data.container_id !== null && String(data.container_id).trim() !== "") part = `ctr:${data.container_id}`;
                 else part = `name:${data.name || ""}`;
@@ -3084,149 +3126,42 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return parts.reverse().join("\u001f");
         }
 
-        function captureChainExpandState() {
-            const container = document.getElementById("hierarchy-tree-container");
-            savedChainExpandKeys = new Set(treeExpandedKeys);
-            savedChainScrollTop = container ? container.scrollTop : 0;
-        }
-
-        function toggleHierarchyViewMode() {
-            if (hierarchyViewMode === "chain") {
-                captureChainExpandState();
-                hierarchyViewMode = "disk";
-                treeExpandedKeys = new Set();
-                pendingChainScrollRestore = null;
-            } else {
-                hierarchyViewMode = "chain";
-                treeExpandedKeys = savedChainExpandKeys ? new Set(savedChainExpandKeys) : new Set();
-                pendingChainScrollRestore = savedChainExpandKeys ? savedChainScrollTop : null;
-            }
-            updateHierarchyModeControls();
-            if (fullRootNode) applySearchAndRender();
-        }
-
-        function setChainSortMetric(metric) {
-            if (metric !== "logical_live" && metric !== "logical_shared_clone" && metric !== "physical_peg") return;
-            chainSortMetric = metric;
-            updateChainMetricButtons();
-            if (hierarchyViewMode === "chain" && fullRootNode) applySearchAndRender();
-        }
-
-        function updateChainMetricButtons() {
-            document.querySelectorAll(".chain-metric-btn").forEach(btn => {
-                const active = btn.dataset.metric === chainSortMetric;
-                btn.className = active
-                    ? "chain-metric-btn px-1.5 py-0.5 text-sky-300 font-semibold"
-                    : "chain-metric-btn px-1.5 py-0.5 text-slate-400 hover:text-sky-300";
-            });
-        }
-
-        function updateHierarchyModeControls() {
-            const heading = document.getElementById("hierarchy-mode-title");
-            const toggle = document.getElementById("hierarchy-mode-toggle");
-            const sortRow = document.getElementById("chain-sort-row");
-            const isChain = hierarchyViewMode === "chain";
-            if (heading) heading.textContent = isChain ? "Chain Hierarchy" : "Storage Hierarchy";
-            if (toggle) toggle.title = isChain ? "Switch to storage hierarchy" : "Switch to chain hierarchy";
-            if (sortRow) sortRow.classList.toggle("hidden", !isChain);
-            updateChainMetricButtons();
-        }
-
-        function isRealVdiskLeaf(data) {
-            if (!data || typeof data !== "object") return false;
-            if (data.vdisk_id === undefined || data.vdisk_id === null || data.vdisk_id === "") return false;
-            if (data.is_shared_parent_vdisk || data.is_shared_clone_block || data.is_base_share_block) return false;
-            if (data.is_partial_extents_block || data.is_total_garbage_block || data.is_explicit_reserve_block) return false;
-            if (data.is_free || data.is_chain_hierarchy_node) return false;
-            if (Array.isArray(data.children) && data.children.length > 0) return false;
-            return true;
-        }
-
-        function chainMetricBytes(stats) {
-            const source = stats || {};
-            const value = Number(source[chainSortMetric] || 0);
-            return Number.isFinite(value) ? value : 0;
-        }
-
-        function collapseVdisksToChainRows(vdisks) {
-            const byChain = new Map();
-            const unchained = [];
-            const statKeys = ["logical_live", "logical_shared_clone", "physical_peg", "logical_exclusive", "logical_exclusive_snapshot"];
-            vdisks.forEach(vd => {
-                const cid = String(vd.chain_id || "").trim();
-                if (!cid) {
-                    unchained.push({ ...vd });
-                    return;
-                }
-                let row = byChain.get(cid);
-                const stats = vd.chain_stats || {};
-                if (!row) {
-                    row = {
-                        name: cid,
-                        chain_id: cid,
-                        is_chain_hierarchy_node: true,
-                        vdisk_id: null,
-                        vdisk_ids: [],
-                        member_creation_usecs: [],
-                        chain_stats: {
-                            logical_live: 0,
-                            logical_shared_clone: 0,
-                            physical_peg: 0,
-                            logical_exclusive: 0,
-                            logical_exclusive_snapshot: 0,
-                        },
-                        container_name: vd.container_name || null,
-                        mapped_entity_name: vd.mapped_entity_name || null,
-                    };
-                    byChain.set(cid, row);
-                }
-                row.vdisk_ids.push(String(vd.vdisk_id));
-                const usecs = vd.vdisk_creation_time_usecs ?? vd.creation_time_usecs;
-                if (usecs !== undefined && usecs !== null && usecs !== "") row.member_creation_usecs.push(usecs);
-                statKeys.forEach(key => {
-                    const next = Number(stats[key] || 0);
-                    if (Number.isFinite(next) && next > row.chain_stats[key]) row.chain_stats[key] = next;
-                });
-            });
-            const chains = Array.from(byChain.values());
-            chains.forEach(row => {
-                row.vdisk_ids.sort((a, b) => (Number(a) - Number(b)) || String(a).localeCompare(String(b)));
-                row.vdisk_count = row.vdisk_ids.length;
-                const bytes = chainMetricBytes(row.chain_stats);
-                row.real_bytes = bytes;
-                row.value = bytes > 0 ? bytes : 1;
-                row.formatted_size = formatBytes(bytes);
-            });
-            chains.sort((a, b) => {
-                const diff = chainMetricBytes(b.chain_stats) - chainMetricBytes(a.chain_stats);
-                if (diff !== 0) return diff;
-                return String(a.chain_id).localeCompare(String(b.chain_id));
-            });
-            unchained.sort((a, b) => Number(b.real_bytes || 0) - Number(a.real_bytes || 0));
-            return chains.concat(unchained);
-        }
-
-        let chainStatsById = null;
-
-        function isMappedEntityGroup(name) {
-            const label = String(name || "");
-            return label.startsWith("VM:")
-                || label.startsWith("VG:")
-                || label === "Snapshots"
-                || label === "Recycle Bin"
-                || label === "Pending Deletion (to_remove)"
-                || label === "VDisks"
-                || label === "Other VDisks";
-        }
-
         function isTrailingStorageGroup(name) {
             const label = String(name || "");
             return label === "Shared Storage"
-                || label === "Base Share"
+                || label === "Shared Snapshots"
+                || label === "Unmapped Chains"
                 || label === "Partial Extents"
                 || label === "Total Garbage w/o PEG"
                 || label === "Reserved Available Space";
         }
+
+        function isNestedExclusiveVdiskNode(data) {
+            return !!(data && data.nested_under_chain_exclusive && data.vdisk_id !== undefined && data.vdisk_id !== null);
+        }
+
+        function vdiskIdSortKey(raw) {
+            const n = Number(raw);
+            return Number.isFinite(n) ? n : Number.MAX_SAFE_INTEGER;
+        }
+
+        // Nested exclusive vdisks: descending vdisk id (largest on top); residual after them; else by value desc.
+        function treemapHierarchySort(a, b) {
+            const aData = (a && a.data) || {};
+            const bData = (b && b.data) || {};
+            const aNest = isNestedExclusiveVdiskNode(aData);
+            const bNest = isNestedExclusiveVdiskNode(bData);
+            if (aNest && bNest) {
+                const diff = vdiskIdSortKey(bData.vdisk_id) - vdiskIdSortKey(aData.vdisk_id);
+                if (diff !== 0) return diff;
+                return String(bData.vdisk_id).localeCompare(String(aData.vdisk_id));
+            }
+            if (aNest && bData.is_non_exclusive_usage_block) return -1;
+            if (bNest && aData.is_non_exclusive_usage_block) return 1;
+            return (b.value || 0) - (a.value || 0);
+        }
+
+        let chainStatsById = null;
 
         function emptyChainStats() {
             return {
@@ -3265,113 +3200,29 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return index;
         }
 
-        function collectShownEntityChainIds(children) {
-            const ids = new Set();
-            function walk(node) {
-                if (!node || typeof node !== "object") return;
-                if (node.is_chain_hierarchy_node && node.chain_id) ids.add(String(node.chain_id));
-                (node.children || []).forEach(walk);
+        function chainStatBytesForId(chainId, metric) {
+            const key = String(metric || "logical_live").trim() || "logical_live";
+            const stats = chainStatsIndex().get(String(chainId || "")) || emptyChainStats();
+            const value = Number(stats[key] || 0);
+            return Number.isFinite(value) ? value : 0;
+        }
+
+        function shortUuidLabel(name) {
+            const s = String(name || "").trim();
+            if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) {
+                return `${s.slice(0, 8)}...`;
             }
-            (children || []).forEach(child => {
-                if (isMappedEntityGroup(child && child.name)) walk(child);
-            });
-            return ids;
+            return s;
         }
 
-        function collectContainerChainIds(container) {
-            const ids = new Set();
-            const add = (chainId) => {
-                const cid = String(chainId || "").trim();
-                if (cid) ids.add(cid);
-            };
-            (container.chain_trees || []).forEach(tree => {
-                if (!tree) return;
-                add(tree.root_chain_id);
-                (tree.member_chain_ids || []).forEach(add);
-                (tree.leaf_chain_ids || []).forEach(add);
-            });
-            return ids;
-        }
-
-        function buildUnmappedChainRow(chainId, stats, containerName) {
-            const chainStats = emptyChainStats();
-            Object.keys(chainStats).forEach(key => {
-                const next = Number((stats && stats[key]) || 0);
-                chainStats[key] = Number.isFinite(next) ? next : 0;
-            });
-            const bytes = chainMetricBytes(chainStats);
-            return {
-                name: chainId,
-                chain_id: chainId,
-                is_chain_hierarchy_node: true,
-                is_unmapped_chain: true,
-                vdisk_id: null,
-                vdisk_ids: [],
-                vdisk_count: 0,
-                member_creation_usecs: [],
-                chain_stats: chainStats,
-                container_name: containerName || null,
-                real_bytes: bytes,
-                value: bytes > 0 ? bytes : 1,
-                formatted_size: formatBytes(bytes),
-            };
-        }
-
-        function buildUnmappedChainsFolder(container, children) {
-            const shown = collectShownEntityChainIds(children);
-            const missing = [];
-            collectContainerChainIds(container).forEach(cid => {
-                if (!shown.has(cid)) missing.push(cid);
-            });
-            if (!missing.length) return null;
-            const statsIndex = chainStatsIndex();
-            const rows = missing.map(cid => buildUnmappedChainRow(cid, statsIndex.get(cid), container.name));
-            rows.sort((a, b) => {
-                const diff = chainMetricBytes(b.chain_stats) - chainMetricBytes(a.chain_stats);
-                if (diff !== 0) return diff;
-                return String(a.chain_id).localeCompare(String(b.chain_id));
-            });
-            const total = rows.reduce((sum, row) => sum + chainMetricBytes(row.chain_stats), 0);
-            return {
-                name: "Unmapped Chains",
-                is_unmapped_chain_folder: true,
-                container_name: container.name || null,
-                real_bytes: total,
-                value: total > 0 ? total : 1,
-                formatted_size: formatBytes(total),
-                children: rows,
-            };
-        }
-
-        function buildChainHierarchyData(node) {
-            if (!node || typeof node !== "object") return node;
-            const clone = { ...node };
-            // Base Share is disk-treemap accounting under VM/VG; omit from chain hierarchy.
-            const children = Array.isArray(node.children)
-                ? node.children.filter(child => !(child && child.is_base_share_block))
-                : null;
-            if (!children) return clone;
-            if (children.length > 0 && children.every(isRealVdiskLeaf)) {
-                clone.children = collapseVdisksToChainRows(children);
-                return clone;
-            }
-            clone.children = children.map(child => buildChainHierarchyData(child));
-            if (node.container_id !== undefined && node.container_id !== null && Array.isArray(node.chain_trees)) {
-                const folder = buildUnmappedChainsFolder(node, clone.children);
-                if (folder) {
-                    const insertAt = clone.children.findIndex(child => isTrailingStorageGroup(child && child.name));
-                    if (insertAt < 0) clone.children.push(folder);
-                    else clone.children.splice(insertAt, 0, folder);
-                }
-            }
-            return clone;
-        }
-
-        function buildSidebarHierarchyRoot() {
-            if (!fullRootNode) return null;
-            if (hierarchyViewMode !== "chain") return fullRootNode;
-            chainStatsById = null;
-            return d3.hierarchy(buildChainHierarchyData(fullRootNode.data));
+        function isChainBlockTitleNode(data) {
+            if (!data) return false;
+            return !!(data.is_chain_exclusive_node
+                || data.is_mapped_exclusive_block || data.is_exclusive_storage_group
+                || data.is_shared_snapshots_block
+                || data.is_family_shared_clone_block || data.is_shared_clone_block || data.is_shared_parent_vdisk
+                || data.is_unmapped_chain || data.is_chain_usage_block || data.is_chain_hierarchy_node
+                || data.is_base_share_block);
         }
 
         function getNodeIcon(d3Node) {
@@ -3381,8 +3232,20 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (d3Node.depth === 2 || (d3Node.parent && d3Node.parent.data.name.startsWith("Used Space"))) return "📦";
             if (d3Node.data.name.startsWith("VM:")) return "🖥️";
             if (d3Node.data.name.startsWith("VG:")) return "⛁";
-            if (d3Node.data.is_shared_clone_block || d3Node.data.name === "Shared Clones") return "🔗";
-            if (d3Node.data.is_base_share_block || (d3Node.data.name && String(d3Node.data.name).startsWith("Base Share"))) return "📐";
+            // Shared Storage folder: no leading chain/link glyph.
+            if (d3Node.data.is_shared_storage_group || d3Node.data.name === "Shared Storage") return "📁";
+            if (d3Node.data.is_shared_clone_block || d3Node.data.is_family_shared_clone_block || d3Node.data.name === "Shared Clones") return "⧉";
+            if (d3Node.data.is_shared_parent_vdisk) return "⧉";
+            if (d3Node.data.is_shared_snapshots_block || d3Node.data.is_shared_snapshots_group || d3Node.data.name === "Shared Snapshots") return "⧉";
+            if (d3Node.data.is_mapped_exclusive_block || d3Node.data.is_exclusive_storage_group || d3Node.data.name === "Exclusive Storage") return "▣";
+            if (d3Node.data.is_chain_exclusive_node) return "⛓";
+            if (d3Node.data.is_non_exclusive_usage_block || d3Node.data.name === "Non-exclusive Usage") return "◇";
+            if (d3Node.data.is_unmapped_chain || d3Node.data.is_unmapped_chain_folder || d3Node.data.name === "Unmapped Chains") return "⛓";
+            if (d3Node.data.is_chain_usage_block) return "⛓";
+            if (d3Node.data.is_base_share_block || d3Node.data.name === "Base Share") return "▣";
+            if (d3Node.data.is_live_vdisks_group || d3Node.data.name === "Live vDisks") return "▶";
+            if (d3Node.data.is_snapshot_vdisks_group || d3Node.data.name === "Snapshot vDisks") return "⏱";
+            if (d3Node.data.is_recycle_bin_group || d3Node.data.name === "Recycle Bin") return "🗑️";
             if (d3Node.data.name.includes("to_remove") || d3Node.data.is_to_remove) return "🗑️";
             if (d3Node.data.name === "Snapshots") return "📁";
             if (d3Node.data.name.includes("Other VDisks")) return "⛃";
@@ -3393,34 +3256,26 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function getDisplayNodeName(info) {
             const baseName = (info && info.name) ? info.name : "n/a";
-            const isContainerLike = info && info.children && !info.vdisk_id && !info.is_shared_clone_block && !info.is_base_share_block && !info.is_partial_extents_block && !info.is_total_garbage_block;
+            const isContainerLike = info && info.children && !info.vdisk_id
+                && !info.is_shared_clone_block && !info.is_family_shared_clone_block && !info.is_shared_parent_vdisk
+                && !info.is_shared_snapshots_block && !info.is_mapped_exclusive_block && !info.is_exclusive_storage_group
+                && !info.is_chain_exclusive_node
+                && !info.is_base_share_block && !info.is_non_exclusive_usage_block
+                && !info.is_unmapped_chain && !info.is_unmapped_chain_folder
+                && !info.is_chain_usage_block
+                && !info.is_partial_extents_block && !info.is_total_garbage_block;
             const hasContainerId = info && info.container_id !== undefined && info.container_id !== null && String(info.container_id).trim() !== "";
             if (isContainerLike && hasContainerId) {
                 return `${baseName} (ID: ${info.container_id})`;
             }
+            if (isChainBlockTitleNode(info)) return shortUuidLabel(baseName);
             return baseName;
         }
 
         function getVisibleChildNodes(d3Node, isFiltering) {
             let children = Array.isArray(d3Node.children) ? d3Node.children.slice() : [];
             if (isFiltering) children = children.filter(child => child.isEffectiveSearchMatch);
-            if (hierarchyViewMode !== "chain" || !children.length) return children;
-
-            const chainKids = [];
-            const others = [];
-            children.forEach(child => {
-                if (child.data && child.data.is_chain_hierarchy_node) chainKids.push(child);
-                else others.push(child);
-            });
-            if (!chainKids.length) return children;
-
-            chainKids.sort((a, b) => {
-                const av = chainMetricBytes((a.data && a.data.chain_stats) || {});
-                const bv = chainMetricBytes((b.data && b.data.chain_stats) || {});
-                if (bv !== av) return bv - av;
-                return String((a.data && a.data.name) || "").localeCompare(String((b.data && b.data.name) || ""));
-            });
-            return chainKids.concat(others);
+            return children;
         }
 
         function flattenVisibleTree(d3Node, expandedKeys, isFiltering, depth = 0, out = []) {
@@ -3519,16 +3374,80 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 return !!data.is_base_share_block && String(data.chain_id || "") === String(sig.chainId || "");
             }
             if (sig.type === "shared_block") {
-                return !!data.is_shared_clone_block && String(data.chain_id || "") === String(sig.chainId || "");
+                return !!(data.is_shared_clone_block || data.is_family_shared_clone_block) && String(data.chain_id || "") === String(sig.chainId || "");
+            }
+            if (sig.type === "shared_snapshots") {
+                return !!data.is_shared_snapshots_block && String(data.chain_id || "") === String(sig.chainId || "");
+            }
+            if (sig.type === "exclusive_storage") {
+                return !!(data.is_mapped_exclusive_block || data.is_exclusive_storage_group) && String(data.chain_id || "") === String(sig.chainId || "");
+            }
+            if (sig.type === "chain_exclusive") {
+                return !!data.is_chain_exclusive_node && String(data.chain_id || "") === String(sig.chainId || "");
             }
             if (sig.type === "shared_parent") {
                 if (!data.is_shared_parent_vdisk) return false;
                 if (sig.lineageId) return resolveNodeLineageId(data) === sig.lineageId;
-                return String(data.chain_id || "") === String(sig.chainId || "");
+                return String(data.chain_id || data.root_chain_id || "") === String(sig.chainId || "");
+            }
+            if (sig.type === "non_exclusive") {
+                return !!data.is_non_exclusive_usage_block && String(data.chain_id || "") === String(sig.chainId || "");
+            }
+            if (sig.type === "unmapped_chain") {
+                return !!data.is_unmapped_chain && String(data.chain_id || "") === String(sig.chainId || "");
+            }
+            if (sig.type === "chain_usage") {
+                return !!data.is_chain_usage_block && String(data.chain_id || "") === String(sig.chainId || "")
+                    && !!data.display_only === !!sig.displayOnly;
             }
             if (sig.type === "chain_hierarchy") {
                 return !!data.is_chain_hierarchy_node && String(data.chain_id || "") === String(sig.chainId || "");
             }
+            return true;
+        }
+
+        function canZoomFromHierarchy(d3Node) {
+            if (!d3Node || !d3Node.children || !d3Node.children.length) return false;
+            if (d3Node.data && d3Node.data.is_chain_hierarchy_node) return false;
+            return true;
+        }
+
+        function findDiskNodeForZoom(data) {
+            if (!fullRootNode || !data) return null;
+
+            const cid = data.container_id !== undefined && data.container_id !== null
+                ? String(data.container_id).trim()
+                : "";
+            if (cid) {
+                let found = null;
+                fullRootNode.each(n => {
+                    if (found) return;
+                    const nd = n.data || {};
+                    if (nd.container_id === undefined || nd.container_id === null) return;
+                    if (String(nd.container_id) !== cid) return;
+                    // Prefer the container folder itself (has children, not a leaf vdisk).
+                    if (n.children && n.children.length && (nd.vdisk_id === undefined || nd.vdisk_id === null)) {
+                        found = n;
+                    }
+                });
+                if (found) return found;
+            }
+
+            if (data.name) {
+                const byName = findNodeByName(fullRootNode, data.name);
+                if (byName && byName.children && byName.children.length) return byName;
+            }
+
+            return findDiskNodeByData(data);
+        }
+
+        function zoomFromHierarchyNode(d3Node) {
+            if (!canZoomFromHierarchy(d3Node) || isAnimating) return false;
+            const target = isDiskTreemapNode(d3Node)
+                ? d3Node
+                : findDiskNodeForZoom(d3Node.data);
+            if (!target || !target.children || !target.children.length) return false;
+            zoomToNode(target, null, true, false);
             return true;
         }
 
@@ -3539,11 +3458,13 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const highlightClass = isSelected
                 ? "bg-sky-600/30 border-sky-500 text-sky-300 font-bold"
                 : "hover:bg-slate-700/60 text-slate-300 border-transparent";
+            const zoomable = canZoomFromHierarchy(d3Node);
 
-            el.className = `tree-row flex items-center px-1.5 text-xs rounded cursor-pointer group transition-colors border select-none ${highlightClass}`;
+            el.className = `tree-row flex items-center px-1.5 text-xs rounded cursor-pointer group transition-colors border select-none ${highlightClass}${zoomable ? " tree-row-zoomable" : ""}`;
             el.style.transform = `translateY(${index * TREE_ROW_HEIGHT}px)`;
             el.style.paddingLeft = `${row.depth * 14 + 8}px`;
             el.dataset.expandKey = row.expandKey;
+            if (zoomable) el.title = "Double-click to zoom into treemap";
             if (d3Node.data.is_chain_hierarchy_node) {
                 el.dataset.chainRow = "1";
                 el.dataset.chainId = String(d3Node.data.chain_id || "");
@@ -3576,13 +3497,14 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             el.onclick = (e) => {
                 e.stopPropagation();
                 if (row.hasChildren && !row.isExpanded) toggleTreeExpandKey(row.expandKey, true);
-                if (d3Node.data.is_chain_hierarchy_node) {
-                    inspectNode(d3Node);
-                    highlightChainHierarchyRow(d3Node.data.chain_id || d3Node.data.name);
-                    return;
-                }
                 inspectNode(d3Node);
                 syncTreeHighlight(d3Node);
+            };
+
+            el.ondblclick = (e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                zoomFromHierarchyNode(d3Node);
             };
 
             return el;
@@ -3631,13 +3553,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             ensureVirtualTreeShell(container);
             rebuildVirtualFlatRows();
 
-            if (pendingChainScrollRestore !== null && pendingChainScrollRestore !== undefined) {
-                container.scrollTop = pendingChainScrollRestore;
-                pendingChainScrollRestore = null;
-                paintVirtualTree();
-                if (!isFiltering) return;
-            }
-
             if (!isFiltering) {
                 const usedSpaceNode = findNodeByName(rootD3Node, rootD3Node.data.children ? rootD3Node.data.children[0].name : "");
                 if (usedSpaceNode) syncTreeHighlight(usedSpaceNode);
@@ -3651,7 +3566,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (!targetNode || !targetNode.data) return null;
             const root = virtualTreeRoot || fullRootNode;
             if (!root) return targetNode;
-            if (root === fullRootNode || (hierarchyViewMode !== "chain" && isDiskTreemapNode(targetNode))) {
+            if (root === fullRootNode || isDiskTreemapNode(targetNode)) {
                 let exact = null;
                 root.each(n => {
                     if (!exact && n === targetNode) exact = n;
@@ -3663,19 +3578,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 if (!matched && dataMatchesDiskNode(n.data, targetNode.data)) matched = n;
             });
             if (matched) return matched;
-
-            // Chain view collapses vdisks into chain rows — locate the owning chain node.
-            if (hierarchyViewMode === "chain") {
-                const cid = String((targetNode.data && targetNode.data.chain_id) || "").trim();
-                if (cid) {
-                    root.each(n => {
-                        if (matched || !n.data || !n.data.is_chain_hierarchy_node) return;
-                        if (String(n.data.chain_id || "") === cid) matched = n;
-                    });
-                    if (matched) return matched;
-                }
-            }
-
             if (targetNode.data.name) {
                 matched = findNodeByName(root, targetNode.data.name);
                 if (matched) return matched;
@@ -3771,7 +3673,9 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 const isLast = idx === trail.length - 1;
                 const link = document.createElement("span");
                 link.className = `cursor-pointer hover:underline ${isLast ? 'text-sky-400 font-bold' : 'text-slate-400'}`;
-                link.textContent = n.data.name;
+                const crumbName = isChainBlockTitleNode(n.data) ? shortUuidLabel(n.data.name) : n.data.name;
+                link.textContent = crumbName;
+                link.title = n.data.name || "";
                 link.onclick = (e) => {
                     e.stopPropagation();
                     if (n !== currentHierarchyNode) zoomToNode(n, null, true, true);
@@ -3875,7 +3779,8 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function isSelectableTreemapEntity(data) {
             if (!data) return false;
-            if (data.is_shared_clone_block || data.is_shared_parent_vdisk || data.is_base_share_block) return true;
+            if (data.is_family_shared_clone_block || data.is_shared_clone_block || data.is_shared_parent_vdisk || data.is_base_share_block || data.is_non_exclusive_usage_block || data.is_unmapped_chain || data.is_chain_usage_block) return true;
+            if (data.is_shared_snapshots_block || data.is_mapped_exclusive_block || data.is_exclusive_storage_group || data.is_chain_exclusive_node) return true;
             if (data.is_partial_extents_block || data.is_total_garbage_block || data.is_explicit_reserve_block) return true;
             if (data.is_chain_hierarchy_node) return true;
             if (data.vdisk_id !== undefined && data.vdisk_id !== null && String(data.vdisk_id).trim() !== "") return true;
@@ -3898,7 +3803,24 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 return true;
             }
 
-            if (data.is_shared_clone_block && nData.is_shared_clone_block
+            if ((data.is_shared_clone_block || data.is_family_shared_clone_block)
+                && (nData.is_shared_clone_block || nData.is_family_shared_clone_block)
+                && String(nData.chain_id || "") === String(data.chain_id || "")) {
+                return true;
+            }
+
+            if (data.is_shared_snapshots_block && nData.is_shared_snapshots_block
+                && String(nData.chain_id || "") === String(data.chain_id || "")) {
+                return true;
+            }
+
+            if ((data.is_mapped_exclusive_block || data.is_exclusive_storage_group)
+                && (nData.is_mapped_exclusive_block || nData.is_exclusive_storage_group)
+                && String(nData.chain_id || "") === String(data.chain_id || "")) {
+                return true;
+            }
+
+            if (data.is_chain_exclusive_node && nData.is_chain_exclusive_node
                 && String(nData.chain_id || "") === String(data.chain_id || "")) {
                 return true;
             }
@@ -3970,7 +3892,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 canvas.style.cursor = canZoom ? "zoom-in" : "pointer";
             } else canvas.style.cursor = "default";
 
-            if (found && (found.data.vdisk_id || found.data.is_shared_clone_block || found.data.is_shared_parent_vdisk || found.data.is_base_share_block || found.data.is_partial_extents_block || found.data.is_total_garbage_block || found.data.is_explicit_reserve_block)) {
+            if (found && (found.data.vdisk_id || found.data.is_family_shared_clone_block || found.data.is_shared_clone_block || found.data.is_shared_parent_vdisk || found.data.is_shared_snapshots_block || found.data.is_mapped_exclusive_block || found.data.is_exclusive_storage_group || found.data.is_chain_exclusive_node || found.data.is_base_share_block || found.data.is_non_exclusive_usage_block || found.data.is_unmapped_chain || found.data.is_chain_usage_block || found.data.is_partial_extents_block || found.data.is_total_garbage_block || found.data.is_explicit_reserve_block)) {
                 if (found !== lastHoveredNode) {
                     lastHoveredNode = found;
                     drawCanvasState(); 
@@ -3999,26 +3921,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const rect = canvas.getBoundingClientRect();
             const x = event.clientX - rect.left;
             const y = event.clientY - rect.top;
-
-            // Badge click toggles Physical/Logical for that lineage Shared Storage block only.
-            const badgeHit = hitTestSharedStorageBadge(x, y);
-            if (badgeHit && badgeHit.lineageId) {
-                event.preventDefault();
-                event.stopPropagation();
-                hideFloatingTooltip();
-                const now = performance.now();
-                // Debounce so a badge double-click does not flip twice (click + click).
-                if (now - lastSharedStorageBadgeToggleAt < SHARED_STORAGE_TOGGLE_MS + 50) return;
-                lastSharedStorageBadgeToggleAt = now;
-                setSharedStorageMode(
-                    badgeHit.lineageId,
-                    getSharedStorageModeForInfo(badgeHit.data || { lineage_id: badgeHit.lineageId, is_shared_parent_vdisk: true }) === "logical"
-                        ? "physical"
-                        : "logical"
-                );
-                return;
-            }
-
             const found = hitTestTreemap(x, y);
 
             if (!found) return;
@@ -4039,29 +3941,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             inspectNode(targetNode);
             if (diskNode) {
                 syncTreeHighlight(diskNode);
-            } else if (found.data && found.data.is_chain_hierarchy_node) {
-                highlightChainHierarchyRow(found.data.chain_id || found.data.name);
             }
-        }
-
-        function onCanvasDblClick(event) {
-            const canvas = document.getElementById("treemap-canvas");
-            if (!canvas) return;
-            const rect = canvas.getBoundingClientRect();
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
-            // Badge already toggles on single click; skip dblclick there to avoid a third flip.
-            if (hitTestSharedStorageBadge(x, y)) {
-                event.preventDefault();
-                event.stopPropagation();
-                return;
-            }
-            const found = hitTestTreemap(x, y);
-            if (!found || !found.data || !found.data.is_shared_parent_vdisk) return;
-            event.preventDefault();
-            event.stopPropagation();
-            hideFloatingTooltip();
-            toggleSharedStorageMode(found.data);
         }
 
         function renderSpaceSnifferView(node) {
@@ -4084,13 +3964,12 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 canvas.addEventListener("mousemove", onCanvasMouseMove);
                 canvas.addEventListener("mouseout", onCanvasMouseOut);
                 canvas.addEventListener("click", onCanvasClick);
-                canvas.addEventListener("dblclick", onCanvasDblClick);
                 container.appendChild(canvas);
             }
 
             const localRoot = d3.hierarchy(node.data)
                 .sum(d => d.value || 0)
-                .sort((a, b) => b.value - a.value);
+                .sort(treemapHierarchySort);
 
             // Keep title band clear of child tiles: header height + same gutter as sibling gaps.
             const layout = getTreemapLayoutMetrics();
@@ -4163,7 +4042,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             // Flat divider background (shows through gutters between tiles / under titles).
             ctx.fillStyle = "#0f172a";
             ctx.fillRect(0, 0, width, height);
-            sharedStorageBadgeHitBoxes = [];
 
             currentDrawnNodes.forEach(d => {
                 const w = Math.max(0, d.x1 - d.x0);
@@ -4172,35 +4050,53 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
                 const isExactChainLeaf = isActiveLineageHighlight(d.data) && !!d.data.vdisk_id
                     && !d.data.is_shared_parent_vdisk && !d.data.is_shared_clone_block;
-                const isExactChainBlockRoot = d.data.is_shared_clone_block && activeChainId && String(d.data.chain_id) === String(activeChainId);
-                const isExactChainBlockMember = d.data.is_shared_clone_block && d.data.member_chain_ids && activeChainId && d.data.member_chain_ids.some(cid => String(cid) === String(activeChainId));
-                const isExactChainBlockActiveMember = d.data.is_shared_clone_block && d.data.chain_id && activeMemberChainIds.has(String(d.data.chain_id));
+                const isFamilyOrShared = d.data.is_shared_clone_block || d.data.is_family_shared_clone_block;
+                const isExactChainBlockRoot = isFamilyOrShared && activeChainId && String(d.data.chain_id) === String(activeChainId);
+                const isExactChainBlockMember = isFamilyOrShared && d.data.member_chain_ids && activeChainId && d.data.member_chain_ids.some(cid => String(cid) === String(activeChainId));
+                const isExactChainBlockActiveMember = isFamilyOrShared && d.data.chain_id && activeMemberChainIds.has(String(d.data.chain_id));
                 const isExactSnapShareBlock = d.data.is_base_share_block && (
                     (activeChainId && String(d.data.chain_id) === String(activeChainId))
                     || isActiveLineageHighlight(d.data)
                 );
-                const isExactSharedParentBlock = d.data.is_shared_parent_vdisk && isActiveLineageHighlight(d.data);
+                const isExactSharedParentBlock = (d.data.is_shared_parent_vdisk || d.data.is_family_shared_clone_block) && isActiveLineageHighlight(d.data);
+                const isExactExclusiveOrSnapShare = (
+                    (d.data.is_shared_snapshots_block || d.data.is_mapped_exclusive_block || d.data.is_chain_exclusive_node)
+                    && activeChainId && String(d.data.chain_id || "") === String(activeChainId)
+                );
                 const isChainHierarchyFamily = selectedNodeSignature && selectedNodeSignature.type === "chain_hierarchy" && (
                     (d.data.vdisk_id !== undefined && d.data.vdisk_id !== null && activeChainVDiskIds.has(String(d.data.vdisk_id)))
                     || (d.data.is_base_share_block && String(d.data.chain_id || "") === String(selectedNodeSignature.chainId || ""))
-                    || (d.data.is_shared_clone_block && (
+                    || (isFamilyOrShared && (
                         String(d.data.chain_id || "") === String(selectedNodeSignature.chainId || "")
                         || (d.data.member_chain_ids && d.data.member_chain_ids.some(cid => String(cid) === String(selectedNodeSignature.chainId || "")))
                     ))
-                    || (d.data.is_shared_parent_vdisk && isActiveLineageHighlight(d.data))
+                    || ((d.data.is_shared_parent_vdisk || d.data.is_family_shared_clone_block) && isActiveLineageHighlight(d.data))
                 );
 
-                const isHighlight = isExactChainLeaf || isExactChainBlockRoot || isExactChainBlockMember || isExactChainBlockActiveMember || isExactSnapShareBlock || isExactSharedParentBlock || isChainHierarchyFamily;
+                const isHighlight = isExactChainLeaf || isExactChainBlockRoot || isExactChainBlockMember || isExactChainBlockActiveMember || isExactSnapShareBlock || isExactSharedParentBlock || isExactExclusiveOrSnapShare || isChainHierarchyFamily;
                 const containsChainVDisk = !isHighlight && nodeContainsChainVDisk(d);
                 const isPrimarySelected = (() => {
                     if (!selectedNodeSignature || !d || !d.data) return false;
                     const sig = selectedNodeSignature;
                     if (sig.type === "vdisk") return d.data.vdisk_id !== undefined && d.data.vdisk_id !== null && String(d.data.vdisk_id) === sig.id;
-                    if (sig.type === "shared_block") return !!d.data.is_shared_clone_block && String(d.data.chain_id || "") === sig.chainId;
+                    if (sig.type === "shared_block") return !!(d.data.is_shared_clone_block || d.data.is_family_shared_clone_block) && String(d.data.chain_id || "") === sig.chainId;
+                    if (sig.type === "shared_snapshots") return !!d.data.is_shared_snapshots_block && String(d.data.chain_id || "") === sig.chainId;
+                    if (sig.type === "exclusive_storage") return !!(d.data.is_mapped_exclusive_block || d.data.is_exclusive_storage_group) && String(d.data.chain_id || "") === sig.chainId;
+                    if (sig.type === "chain_exclusive") return !!d.data.is_chain_exclusive_node && String(d.data.chain_id || "") === sig.chainId;
                     if (sig.type === "base_share") return !!d.data.is_base_share_block && String(d.data.chain_id || "") === sig.chainId;
                     if (sig.type === "shared_parent") {
                         if (sig.lineageId) return !!d.data.is_shared_parent_vdisk && resolveNodeLineageId(d.data) === sig.lineageId;
-                        return !!d.data.is_shared_parent_vdisk && String(d.data.chain_id || "") === sig.chainId;
+                        return !!d.data.is_shared_parent_vdisk && String(d.data.chain_id || d.data.root_chain_id || "") === sig.chainId;
+                    }
+                    if (sig.type === "non_exclusive") {
+                        return !!d.data.is_non_exclusive_usage_block && String(d.data.chain_id || "") === sig.chainId;
+                    }
+                    if (sig.type === "unmapped_chain") {
+                        return !!d.data.is_unmapped_chain && String(d.data.chain_id || "") === sig.chainId;
+                    }
+                    if (sig.type === "chain_usage") {
+                        return !!d.data.is_chain_usage_block && String(d.data.chain_id || "") === sig.chainId
+                            && !!d.data.display_only === !!sig.displayOnly;
                     }
                     // Chain-hierarchy and folder/group navigation use amber/no primary (avoid parent-wide cyan boxes).
                     return false;
@@ -4253,20 +4149,14 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     ctx.clip();
                     
                     let textY = d.y0 + 13;
-                    if (d.data.is_shared_clone_block) {
-                        ctx.font = `bold ${Math.round(10 * textScale)}px monospace`;
-                        drawTreemapLabel(ctx, "🔗 Chain Fam", d.x0 + 4, textY, { fill: isHighlight ? "#fbbf24" : labelFill });
-                        drawTreemapLabel(ctx, `Size: ${d.data.formatted_size}`, d.x0 + 4, textY + 12, { fill: labelFill });
-                        ctx.font = `${Math.round(9 * textScale)}px monospace`;
-                        drawTreemapLabel(ctx, `PEG: ${d.data.formatted_total_peg || d.data.formatted_max_peg || "0 KiB"}`, d.x0 + 4, textY + 22, { fill: labelFill });
-                    } else if (d.children) {
+                    if (d.children && !d.data.is_shared_clone_block && !d.data.is_family_shared_clone_block) {
                         if (themeTextStyle.headerBar) {
                             ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
                             ctx.fillRect(d.x0, d.y0, w, titleBarHeight);
                         }
                         ctx.font = `bold ${Math.round(11 * textScale)}px sans-serif`;
-                        let label = d.data.name;
-                        if (containsChainVDisk) label = "🔗 " + label;
+                        let label = isChainBlockTitleNode(d.data) ? shortUuidLabel(d.data.name) : d.data.name;
+                        if (containsChainVDisk) label = "⧉ " + label;
                         // OneClickKB-style: bold label directly on colored tile.
                         drawTreemapLabel(ctx, `${label} (${formatBytes(getRealNodeSum(d))})`, d.x0 + 4, d.y0 + Math.round(titleBarHeight * 0.64), { fill: labelFill });
                     } else {
@@ -4275,57 +4165,35 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                             ctx.fillRect(d.x0 + 4, textY - 9, 16, 12);
                             ctx.fillStyle = "#0f172a";
                             ctx.font = "bold 9px sans-serif";
-                            ctx.fillText(`🔗`, d.x0 + 7, textY);
+                            ctx.fillText(`⧉`, d.x0 + 7, textY);
                             textY += 14;
                         }
-                        if (d.data.is_shared_parent_vdisk && w >= 72 && h >= 22) {
-                            const mode = getSharedStorageModeForInfo(d.data);
-                            const badgeText = mode === "logical" ? "[LOGICAL]" : "[PHYSICAL]";
-                            ctx.font = `bold ${Math.round(9 * textScale)}px monospace`;
-                            const badgePadX = 4;
-                            const badgePadY = 2;
-                            const badgeW = Math.ceil(ctx.measureText(badgeText).width) + badgePadX * 2;
-                            const badgeH = Math.round(12 * textScale) + badgePadY * 2;
-                            const badgeX = d.x0 + 4;
-                            const badgeY = d.y0 + 4;
-                            ctx.fillStyle = mode === "logical" ? "rgba(16, 185, 129, 0.92)" : "rgba(14, 165, 233, 0.92)";
-                            ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
-                            ctx.fillStyle = "#0f172a";
-                            ctx.textAlign = "start";
-                            ctx.textBaseline = "middle";
-                            ctx.fillText(badgeText, badgeX + badgePadX, badgeY + badgeH / 2 + 0.5);
-                            ctx.textBaseline = "alphabetic";
-                            const lid = resolveNodeLineageId(d.data);
-                            if (lid) {
-                                sharedStorageBadgeHitBoxes.push({
-                                    lineageId: lid,
-                                    data: d.data,
-                                    x0: badgeX,
-                                    y0: badgeY,
-                                    x1: badgeX + badgeW,
-                                    y1: badgeY + badgeH,
-                                });
-                            }
-                            textY = Math.max(textY, badgeY + badgeH + 10);
-                        }
-                        // Center usage text inside the leaf block for readability.
-                        const usageText = formatBytes(getRealNodeSum(d));
+                        // Center usage inside the leaf: number on first line, unit on second.
+                        // Chain Fam / family shared clone: usage only (no title, no PEG).
+                        const usageParts = formatBytesParts(getRealNodeSum(d));
+                        const usageValue = usageParts.value;
+                        const usageUnit = usageParts.unit;
                         const usageCenterX = d.x0 + (w / 2);
                         const usageCenterY = d.y0 + (h / 2);
-                        const maxFontByHeight = Math.floor(h * 0.32);
-                        const maxFontByWidth = Math.floor(w / Math.max(usageText.length * 0.65, 1));
+                        const longestLine = Math.max(usageValue.length, usageUnit.length);
+                        const maxFontByHeight = Math.floor(h * 0.22);
+                        const maxFontByWidth = Math.floor(w / Math.max(longestLine * 0.65, 1));
                         const usageFontPx = Math.min(Math.round(11 * textScale), maxFontByHeight, maxFontByWidth);
                         // Hide value when block is too small to avoid overlap clutter.
-                        if (w >= 38 && h >= 18 && usageFontPx >= 7) {
+                        if (w >= 38 && h >= 28 && usageFontPx >= 7) {
                             ctx.font = `bold ${usageFontPx}px monospace`;
                             ctx.textAlign = "center";
                             ctx.textBaseline = "middle";
                             const usageFill = d.data.is_free ? "#86efac" : d.data.is_to_remove ? "#fda4af" : labelFill;
-                            drawTreemapLabel(ctx, usageText, usageCenterX, usageCenterY, { fill: usageFill });
+                            const lineGap = usageFontPx * 1.15;
+                            drawTreemapLabel(ctx, usageValue, usageCenterX, usageCenterY - lineGap / 2, { fill: usageFill });
+                            drawTreemapLabel(ctx, usageUnit, usageCenterX, usageCenterY + lineGap / 2, { fill: usageFill });
                             ctx.textAlign = "start";
                             ctx.textBaseline = "alphabetic";
                         }
-                        if (w > 120 && h > 34 && (d.data.formatted_curator_physical || d.data.formatted_shared_storage_curator_estimated)) {
+                        if (!d.data.is_shared_clone_block && !d.data.is_family_shared_clone_block
+                            && w > 120 && h > 34
+                            && (d.data.formatted_curator_physical || d.data.formatted_shared_storage_curator_estimated)) {
                             ctx.font = `${Math.round(9 * textScale)}px monospace`;
                             const curatorStr = d.data.formatted_curator_physical || d.data.formatted_shared_storage_curator_estimated || "n/a";
                             drawTreemapLabel(ctx, `C:${curatorStr}`, d.x0 + 4, textY + 22, { fill: labelFill });
@@ -4401,21 +4269,112 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     <div><span class="text-slate-400">Total Garbage w/o PEG:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
                     <div class="text-[0.85em] text-slate-500 mt-1">Source: curator_cli display_garbage_report</div>
                 `;
+            } else if (info.is_shared_snapshots_block) {
+                const terms = info.shared_formula_terms || {};
+                const stats = info.chain_stats || {};
+                const nestCount = Array.isArray(info.children) ? info.children.filter(ch => ch && ch.vdisk_id != null).length : 0;
+                html += `
+                    <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || info.name || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.lineage_id || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Shared Snapshots:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
+                    <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
+                        <div><span class="text-slate-400">Chain Usage:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.chain_usage_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">Thick Sum:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.thick_sum_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">Counted:</span> <span class="text-amber-300 font-bold">${formatBytes(terms.counted_bytes || info.real_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">Σ VDisk Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.exclusive_sum || 0)}</span></div>
+                        <div><span class="text-slate-400">Residual:</span> <span class="text-sky-300 font-bold">${formatBytes(terms.non_exclusive_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">Nested VDisks:</span> <span class="text-slate-200 font-bold">${nestCount}</span></div>
+                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
+                        <div><span class="text-slate-400">Live Owners:</span> <span class="text-slate-200 font-bold">${info.live_owner_count != null ? info.live_owner_count : (info.live_owners || []).length}</span></div>
+                    </div>
+                    <div class="text-[0.85em] text-slate-500 mt-1">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
+                `;
+            } else if (info.is_mapped_exclusive_block || info.is_exclusive_storage_group) {
+                const terms = info.shared_formula_terms || {};
+                const stats = info.chain_stats || {};
+                const nestCount = Array.isArray(info.children) ? info.children.filter(ch => ch && ch.vdisk_id != null).length : 0;
+                html += `
+                    <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.lineage_id || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Exclusive Storage:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
+                    <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
+                        <div><span class="text-slate-400">Chain Usage:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.chain_usage_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">Thick Sum:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.thick_sum_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">Counted:</span> <span class="text-amber-300 font-bold">${formatBytes(terms.counted_bytes || info.real_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">Σ VDisk Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.exclusive_sum || 0)}</span></div>
+                        <div><span class="text-slate-400">Residual:</span> <span class="text-sky-300 font-bold">${formatBytes(terms.non_exclusive_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">Nested VDisks:</span> <span class="text-slate-200 font-bold">${nestCount}</span></div>
+                        <div><span class="text-slate-400">Logical Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.logical_exclusive || stats.logical_exclusive || 0)}</span></div>
+                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
+                    </div>
+                    <div class="text-[0.85em] text-slate-500 mt-1">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
+                `;
+            } else if (info.is_chain_exclusive_node) {
+                html += `
+                    <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || info.name || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.lineage_id || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Exclusive Storage:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.aggregate_exclusive_bytes || info.real_bytes || 0)}</span></div>
+                `;
+            } else if (info.is_unmapped_chain || info.is_chain_usage_block) {
+                const terms = info.unmapped_formula_terms || info.shared_formula_terms || {};
+                html += `
+                    <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || info.name || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Chain Usage:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
+                    <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
+                        <div><span class="text-slate-400">Logical Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.logical_exclusive || 0)}</span></div>
+                        <div><span class="text-slate-400">Logical Shared Clone:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.logical_shared_clone || 0)}</span></div>
+                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || 2} / ${terms.compression_ratio || 1}</span></div>
+                    </div>
+                    <div class="text-[0.85em] text-slate-500 mt-1">((exclusive + clone) × RF) / compression</div>
+                    ${info.is_chain_usage_block ? `<div class="text-[0.85em] text-emerald-300/90 mt-1">Counted under Live vDisks (logical_shared_clone = 0)</div>` : ""}
+                `;
             } else if (info.is_base_share_block) {
                 const terms = info.base_share_formula_terms || {};
                 html += `
                     <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || info.name || "n/a"}</span></div>
-                    <div><span class="text-slate-400">Base Share:</span> <span class="${info.base_share_bug ? 'text-rose-400' : 'text-amber-300'} font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
-                    ${info.base_share_bug ? `<div class="text-rose-400 text-[0.85em] mt-0.5">⚠ ${info.base_share_warning || "Base Share is negative (bug); value is not clamped."}</div>` : ""}
+                    <div><span class="text-slate-400">Base Share:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
                     <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
                         <div><span class="text-slate-400">Logical Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.logical_exclusive || 0)}</span></div>
-                        <div><span class="text-slate-400">Logical Shared Clone:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.logical_shared_clone || 0)}</span></div>
-                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-slate-200 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
-                        <div><span class="text-slate-400">Converted Physical:</span> <span class="text-sky-300 font-bold">${formatBytes(terms.converted_physical || 0)}</span></div>
-                        <div><span class="text-slate-400">Live Physical:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.live_physical || 0)}</span></div>
-                        <div><span class="text-slate-400">Same-Chain Snap Physical:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.same_chain_snapshot_physical || 0)}</span></div>
+                        <div><span class="text-slate-400">Scaled Exclusive:</span> <span class="text-sky-300 font-bold">${formatBytes(terms.scaled_exclusive_bytes || 0)}</span></div>
+                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
+                        <div><span class="text-slate-400">Live + Snapshot:</span> <span class="text-slate-200 font-bold">${formatBytes((terms.live_bytes || 0) + (terms.snapshot_bytes || 0))}</span></div>
                     </div>
-                    <div class="mt-1 pt-1 border-t border-slate-700/50 text-[0.8em] text-slate-500">((excl + clone) × RF / compression) − (live + same-chain snap physical)</div>
+                    <div class="mt-1 pt-1 border-t border-slate-700/50"><span class="text-slate-400">VDisks in Chain:</span> <span class="font-mono text-slate-200 font-bold">${info.vdisk_ids ? info.vdisk_ids.length : 0}</span></div>
+                    <div class="text-[0.85em] text-slate-500 mt-1">(logical_exclusive × RF / compression) − (live + snapshot)</div>
+                    <div class="text-[0.85em] text-emerald-300/90 mt-1">Counted in container totals</div>
+                `;
+            } else if (info.is_non_exclusive_usage_block) {
+                const terms = info.shared_formula_terms || {};
+                const fillBase = terms.counted_bytes != null
+                    ? terms.counted_bytes
+                    : (terms.chain_usage_bytes != null ? terms.chain_usage_bytes : terms.footprint_bytes);
+                html += `
+                    <div><span class="text-slate-400">Residual:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
+                    <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || "n/a"}</span></div>
+                    <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
+                        <div><span class="text-slate-400">Chain-Ex − ∑ vdisk-Ex:</span> <span class="text-slate-200 font-bold">${formatBytes(fillBase || 0)} − ${formatBytes(terms.exclusive_sum || 0)}</span></div>
+                    </div>
+                    ${info.nested_under_chain_exclusive ? `<div class="text-[0.85em] text-slate-500 mt-1">Display-only residual fill (vdisks first, rest = residual)</div>` : ""}
+                `;
+            } else if (info.is_shared_parent_vdisk) {
+                const terms = info.shared_formula_terms || {};
+                const rf = info.replication_factor || terms.replication_factor || 2;
+                const compression = info.compression_ratio || terms.compression_ratio || 1;
+                const memberCount = Array.isArray(info.member_chain_ids) ? info.member_chain_ids.length : 0;
+                const winningCid = terms.winning_chain_id || info.selected_shared_chain_id || info.chain_id || "";
+                html += `
+                    <div><span class="text-slate-400">Display Name:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.name || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Root Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || info.root_chain_id || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.lineage_id || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Family Shared Clone:</span> <span class="text-amber-300 font-bold">${formatBytes(info.real_bytes || terms.shared_storage_bytes || 0)}</span></div>
+                    <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
+                        <div><span class="text-slate-400">Max Logical Shared Clone:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.logical_shared_clone || 0)}</span></div>
+                        <div><span class="text-slate-400">Winning Chain:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${winningCid || "n/a"}</span></div>
+                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${rf} / ${compression}</span></div>
+                        <div><span class="text-slate-400">Member Chains:</span> <span class="text-slate-200 font-bold">${memberCount || 1}</span></div>
+                        <div><span class="text-slate-400">Name Reason:</span> <span class="text-slate-200 font-bold">${info.display_name_reason || terms.display_name_reason || "n/a"}</span></div>
+                    </div>
+                    <div class="text-[0.85em] text-slate-500 mt-1">max(logical_shared_clone × RF / compression)</div>
                 `;
             } else if (info.is_shared_clone_block) {
                 html += `
@@ -4427,28 +4386,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     </div>
                     <div class="mt-1 pt-1 border-t border-slate-700/50"><span class="text-slate-400">Member Chains:</span> <span class="font-mono text-slate-200 font-bold">${info.member_chain_ids ? info.member_chain_ids.length : 0}</span></div>
                     <div><span class="text-slate-400">VDisks in Family:</span> <span class="font-mono text-slate-200 font-bold">${info.vdisk_ids ? info.vdisk_ids.length : 0}</span></div>
-                `;
-            } else if (info.is_shared_parent_vdisk) {
-                const mode = getSharedStorageModeForInfo(info);
-                const logicalBytes = getSharedStorageLogicalBytes(info);
-                const physicalBytes = getSharedStoragePhysicalBytes(info);
-                const terms = info.shared_formula_terms || {};
-                const rf = terms.replication_factor || info.replication_factor || 2;
-                const compression = terms.compression_ratio || info.compression_ratio || 1;
-                html += `
-                    <div><span class="text-slate-400">Mode:</span> <span class="font-mono ${mode === "logical" ? "text-emerald-300" : "text-sky-300"} font-bold">${mode === "logical" ? "[LOGICAL]" : "[PHYSICAL]"}</span></div>
-                    <div><span class="text-slate-400">Display Size:</span> <span class="text-amber-300 font-bold">${formatBytes(sharedStorageDisplayBytes(info, mode))}</span></div>
-                    <div><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${resolveNodeLineageId(info) || info.name || "n/a"}</span></div>
-                    <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
-                        <div><span class="text-slate-400">Physical:</span> <span class="text-sky-300 font-bold">${formatBytes(physicalBytes)}</span></div>
-                        <div><span class="text-slate-400">Logical:</span> <span class="text-emerald-300 font-bold">${formatBytes(logicalBytes)}</span></div>
-                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-slate-200 font-bold">${rf} / ${compression}</span></div>
-                    </div>
-                    <div class="mt-1 pt-1 border-t border-slate-700/50 text-[0.8em] text-slate-400 space-y-0.5">
-                        <div><span class="text-slate-500">Physical formula:</span> ${sharedStorageFormulaLabel(info, "physical")}</div>
-                        <div><span class="text-slate-500">Logical formula:</span> ${sharedStorageFormulaLabel(info, "logical")}</div>
-                        <div class="text-slate-500">Double-click block or click badge to toggle this lineage only</div>
-                    </div>
                 `;
             } else if (isVmGroup || isVgGroup) {
                 const leafRows = [];
@@ -4497,7 +4434,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 if (vdiskSizeSum > 0 || info.vdisk_size !== undefined) html += `<div><span class="text-slate-400">Provisioned Size:</span> <span class="text-emerald-300 font-bold">${formatBytes(vdiskSizeSum)}</span></div>`;
             }
 
-            if (!info.is_shared_parent_vdisk && (info.vdisk_id || (!info.children && !info.is_shared_clone_block && !info.is_base_share_block && !info.is_partial_extents_block && !info.is_total_garbage_block))) {
+            if (info.vdisk_id || (!info.children && !info.is_shared_clone_block && !info.is_family_shared_clone_block && !info.is_shared_parent_vdisk && !info.is_shared_snapshots_block && !info.is_mapped_exclusive_block && !info.is_exclusive_storage_group && !info.is_chain_exclusive_node && !info.is_base_share_block && !info.is_non_exclusive_usage_block && !info.is_unmapped_chain && !info.is_chain_usage_block && !info.is_partial_extents_block && !info.is_total_garbage_block)) {
                 html += `
                     <div class="text-[0.85em] text-slate-300 space-y-0.5 mt-1 border-t border-slate-800 pt-1">
                         <div><span class="text-slate-400">VDisk ID:</span> ${info.vdisk_id || "n/a"}</div>
@@ -4553,6 +4490,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             lineageChildrenByParent = new Map();
             chainTreeVDiskIdsByChainId = new Map();
             vdiskIdsByLineageId = new Map();
+            chainStatsById = null;
             if (!fullRootNode) return;
 
             const addChildEdge = (parentId, childId) => {
@@ -4626,7 +4564,8 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         function isIndexableChainVdisk(info) {
             if (!info) return false;
             if (info.vdisk_id === undefined || info.vdisk_id === null || info.vdisk_id === "") return false;
-            if (info.is_shared_parent_vdisk || info.is_shared_clone_block || info.is_base_share_block) return false;
+            if (info.is_shared_parent_vdisk || info.is_shared_clone_block || info.is_family_shared_clone_block || info.is_base_share_block) return false;
+            if (info.is_shared_snapshots_block || info.is_mapped_exclusive_block || info.is_exclusive_storage_group || info.is_chain_exclusive_node) return false;
             if (info.is_chain_hierarchy_node || info.is_partial_extents_block || info.is_total_garbage_block || info.is_explicit_reserve_block) return false;
             if (info.is_free) return false;
             return true;
@@ -4691,11 +4630,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             chainChildrenById.forEach(children => {
                 children.sort((a, b) => a.localeCompare(b));
             });
-        }
-
-        function chainMetricBytesForId(chainId) {
-            const stats = chainStatsIndex().get(String(chainId || "")) || emptyChainStats();
-            return chainMetricBytes(stats);
         }
 
         function collectLineageVDiskIds(seedVdiskId) {
@@ -4769,6 +4703,10 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     nd.vdisk_id !== null &&
                     !nd.is_shared_parent_vdisk &&
                     !nd.is_shared_clone_block &&
+                    !nd.is_family_shared_clone_block &&
+                    !nd.is_shared_snapshots_block &&
+                    !nd.is_mapped_exclusive_block &&
+                    !nd.is_chain_exclusive_node &&
                     !nd.is_base_share_block &&
                     !Array.isArray(nd.children);
                 if (isRealVdiskLeaf && String(nd.chain_id || "") === cid) {
@@ -4919,25 +4857,220 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return html;
         }
 
-        function highlightChainHierarchyRow(chainId) {
-            if (hierarchyViewMode !== "chain") return;
-            const cid = String(chainId || "");
-            let matchNode = null;
-            const root = virtualTreeRoot || fullRootNode;
-            if (root) {
-                root.each(n => {
-                    if (matchNode || !n.data || !n.data.is_chain_hierarchy_node) return;
-                    if (String(n.data.chain_id || "") !== cid) return;
-                    matchNode = n;
+        function resolveChainFamilyRoot(chainId) {
+            let cur = String(chainId || "").trim();
+            if (!cur) return "";
+            const visited = new Set();
+            while (cur && !visited.has(cur)) {
+                visited.add(cur);
+                const parent = chainParentById.get(cur);
+                if (!parent || parent === cur) break;
+                cur = String(parent).trim();
+            }
+            return cur;
+        }
+
+        function buildChainFamilyTreeHTML(rootChainId, memberChainIds, highlightChainId, chainParentById, sizeMetric, sizeByChainId, options) {
+            const opts = options || {};
+            const rootId = String(rootChainId || "").trim();
+            if (!rootId) return `<div class="text-slate-500 italic text-[10px]">No root chain</div>`;
+
+            const highlightId = String(highlightChainId || "").trim();
+            const sizeKey = String(sizeMetric || "").trim();
+            const sizeMap = (sizeByChainId && typeof sizeByChainId === "object") ? sizeByChainId : null;
+            const metricsMap = (opts.memberChainMetrics && typeof opts.memberChainMetrics === "object")
+                ? opts.memberChainMetrics
+                : null;
+            const useQuadMetrics = !!opts.quadMetrics;
+            const memberSet = Array.isArray(memberChainIds) && memberChainIds.length
+                ? new Set(memberChainIds.map(cid => String(cid).trim()).filter(Boolean))
+                : null;
+            if (memberSet) memberSet.add(rootId);
+
+            function statsForChain(cid) {
+                const id = String(cid || "").trim();
+                if (metricsMap && metricsMap[id] && typeof metricsMap[id] === "object") {
+                    return metricsMap[id];
+                }
+                return chainStatsIndex().get(id) || emptyChainStats();
+            }
+
+            function bytesForChain(cid) {
+                const id = String(cid || "").trim();
+                if (sizeMap && Object.prototype.hasOwnProperty.call(sizeMap, id)) {
+                    const raw = Number(sizeMap[id] || 0);
+                    return Number.isFinite(raw) ? raw : 0;
+                }
+                return chainStatBytesForId(id, sizeKey || "logical_live");
+            }
+
+            // Prefer payload parent map (works without treemap vdisk leaves); fall back to global index.
+            const hasPayloadMap = !!(chainParentById && typeof chainParentById === "object");
+            const payloadParent = hasPayloadMap
+                ? Object.fromEntries(
+                    Object.entries(chainParentById)
+                        .map(([child, parent]) => [String(child || "").trim(), String(parent || "").trim()])
+                        .filter(([child, parent]) => child && parent && child !== parent)
+                )
+                : null;
+            const payloadChildren = new Map();
+            if (hasPayloadMap) {
+                Object.entries(payloadParent || {}).forEach(([child, parent]) => {
+                    if (memberSet && (!memberSet.has(child) || !memberSet.has(parent))) return;
+                    if (!payloadChildren.has(parent)) payloadChildren.set(parent, []);
+                    payloadChildren.get(parent).push(child);
+                });
+                payloadChildren.forEach((kids, parent) => {
+                    kids.sort((a, b) => a.localeCompare(b));
+                    payloadChildren.set(parent, kids);
                 });
             }
-            if (matchNode) {
-                syncTreeHighlight(matchNode);
-                return;
+
+            // Lineage-only siblings: explicit empty parent map — treat non-root members as children of root.
+            const lineageSiblingMode = !!(
+                hasPayloadMap
+                && memberSet
+                && memberSet.size > 1
+                && Object.keys(payloadParent || {}).length === 0
+            );
+
+            const visited = new Set();
+
+            function childIdsFor(cid) {
+                if (lineageSiblingMode) {
+                    if (cid !== rootId) return [];
+                    return Array.from(memberSet).filter(id => id && id !== rootId).sort((a, b) => a.localeCompare(b));
+                }
+                if (hasPayloadMap) {
+                    return (payloadChildren.get(cid) || []).filter(id => {
+                        if (!id || id === cid) return false;
+                        if (memberSet && !memberSet.has(id)) return false;
+                        return true;
+                    });
+                }
+                const kids = chainChildrenById.get(cid) || [];
+                return kids.filter(child => {
+                    const id = String(child || "").trim();
+                    if (!id || id === cid) return false;
+                    if (memberSet && !memberSet.has(id)) return false;
+                    return true;
+                });
             }
-            selectedTreeExpandKey = null;
-            rebuildVirtualFlatRows();
-            paintVirtualTree();
+
+            function chainRowLabel(cid, isRoot) {
+                const safe = escapeHtml(cid);
+                const isCurrent = highlightId && cid === highlightId;
+                const rootBadge = isRoot ? `<span class="ml-1 text-[9px] text-emerald-400 font-semibold">root</span>` : "";
+                const currentBadge = isCurrent ? `<span class="ml-1 text-[9px] text-sky-200 font-semibold">current</span>` : "";
+                const btnClass = isCurrent
+                    ? "text-left font-mono text-sky-100 font-semibold hover:text-white break-all"
+                    : "text-left font-mono text-sky-300 hover:text-sky-200 break-all";
+                let metricsHtml;
+                if (useQuadMetrics) {
+                    const quad = formatChainQuadMetrics(statsForChain(cid));
+                    metricsHtml = `<span class="ml-2 font-mono text-amber-300 flex-shrink-0 whitespace-nowrap" title="logical exclusive / exclusive snapshot / live / shared clone">${escapeHtml(quad)}</span>`;
+                } else {
+                    const bytes = formatBytes(bytesForChain(cid));
+                    const sizeTitle = sizeKey ? ` title="${escapeHtml(sizeKey)} (raw)"` : "";
+                    metricsHtml = `<span class="ml-2 font-mono text-amber-300 flex-shrink-0"${sizeTitle}>${bytes}</span>`;
+                }
+                return `
+                    <button type="button" onclick="selectChainById('${safe}')"
+                            class="${btnClass}"
+                            title="${safe}">${safe}</button>${rootBadge}${currentBadge}
+                    ${metricsHtml}
+                `;
+            }
+
+            function highlightRowClass(cid) {
+                return (highlightId && cid === highlightId)
+                    ? "inline-flex items-start gap-1 flex-wrap max-w-full bg-sky-900/50 border border-sky-400/50 rounded px-1 py-0.5"
+                    : "inline-flex items-start gap-1 flex-wrap max-w-full";
+            }
+
+            function renderNode(cid, isRoot) {
+                if (visited.has(cid)) {
+                    return `<div class="ml-2 mt-1 border-l border-slate-700/60 pl-2 text-[10px] text-slate-500 italic">cycle: ${escapeHtml(cid)}</div>`;
+                }
+                visited.add(cid);
+                const kids = childIdsFor(cid);
+                const row = `<span class="${highlightRowClass(cid)}">${chainRowLabel(cid, isRoot)}</span>`;
+                if (!kids.length) {
+                    return `<div class="ml-2 mt-1 border-l border-slate-700/60 pl-2 text-[10px]">${row}</div>`;
+                }
+                let html = `<details open class="ml-2 mt-1 border-l border-slate-700/60 pl-2">`;
+                html += `<summary class="cursor-pointer text-[10px] list-none [&::-webkit-details-marker]:hidden">${row}</summary>`;
+                kids.forEach(child => {
+                    html += renderNode(child, false);
+                });
+                html += `</details>`;
+                return html;
+            }
+
+            const hasDescendants = childIdsFor(rootId).length > 0;
+            if (!hasDescendants && (!memberSet || memberSet.size <= 1)) {
+                return `
+                    <div class="text-[10px]"><span class="${highlightRowClass(rootId)}">${chainRowLabel(rootId, true)}</span></div>
+                    <div class="text-slate-500 italic text-[10px] mt-1">No descendant chains</div>
+                `;
+            }
+            return `<div class="max-h-48 overflow-y-auto pr-1">${renderNode(rootId, true)}</div>`;
+        }
+
+        function renderInspectorChainFamilySection(currentChainId, memberChainIds, options) {
+            const opts = options || {};
+            const currentId = String(currentChainId || "").trim();
+            if (!currentId) return "";
+            const members = Array.isArray(memberChainIds) ? memberChainIds.map(String) : [];
+            const explicitRoot = String(opts.rootChainId || "").trim();
+            const rootId = explicitRoot || resolveChainFamilyRoot(currentId) || currentId;
+            const parentMap = opts.chainParentById || null;
+            const mergeSource = opts.familyMergeSource ? String(opts.familyMergeSource) : "";
+            const sizeMetric = String(opts.sizeMetric || "").trim();
+            const sizeByChainId = opts.sizeByChainId || null;
+            const memberChainMetrics = opts.memberChainMetrics || null;
+            const quadMetrics = !!opts.quadMetrics;
+            const memberCountLabel = members.length
+                ? `<span class="font-mono text-slate-200">${members.length}</span>`
+                : `<span class="font-mono text-slate-400">full family</span>`;
+            const mergeLabel = mergeSource
+                ? `<div class="flex justify-between items-center text-[10px]">
+                        <span class="text-slate-400">Family Merge:</span>
+                        <span class="font-mono text-amber-200/90">${escapeHtml(mergeSource)}</span>
+                   </div>`
+                : "";
+            const sizeMetricLabel = quadMetrics
+                ? `<div class="flex justify-between items-center text-[10px]">
+                        <span class="text-slate-400">Tree Sizes:</span>
+                        <span class="font-mono text-amber-200/90">excl / exclSnap / live / clone</span>
+                   </div>`
+                : (sizeMetric
+                    ? `<div class="flex justify-between items-center text-[10px]">
+                            <span class="text-slate-400">Tree Sizes:</span>
+                            <span class="font-mono text-amber-200/90">${escapeHtml(sizeMetric)} (raw)</span>
+                       </div>`
+                    : "");
+            return `
+                <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
+                    <div class="text-[11px] font-bold text-emerald-300">Chain Hierarchy</div>
+                    <div class="flex justify-between items-center text-[10px]">
+                        <span class="text-slate-400">Root:</span>
+                        <span class="font-mono text-emerald-300 text-[10px] break-all text-right">${escapeHtml(rootId)}</span>
+                    </div>
+                    <div class="flex justify-between items-center text-[10px]">
+                        <span class="text-slate-400">Member Chains:</span>
+                        ${memberCountLabel}
+                    </div>
+                    ${mergeLabel}
+                    ${sizeMetricLabel}
+                    <div class="p-2 rounded border border-emerald-500/30 bg-slate-950/70">
+                        ${buildChainFamilyTreeHTML(rootId, members, currentId, parentMap, sizeMetric, sizeByChainId, {
+                            quadMetrics,
+                            memberChainMetrics,
+                        })}
+                    </div>
+                </div>
+            `;
         }
 
         function selectChainById(chainId) {
@@ -4945,7 +5078,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (!cid || !fullRootNode) return;
             const stats = chainStatsIndex().get(cid) || emptyChainStats();
             const vdiskIds = collectChainVDiskRows(cid).map(row => row.id);
-            const bytes = chainMetricBytes(stats);
+            const bytes = chainStatBytesForId(cid, "logical_live");
             inspectNode({
                 data: {
                     name: cid,
@@ -4959,7 +5092,6 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     formatted_size: formatBytes(bytes),
                 },
             });
-            highlightChainHierarchyRow(cid);
         }
 
         function applyActiveChainHierarchyHighlight(info) {
@@ -4981,15 +5113,31 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const info = d.data;
             if (info.is_chain_hierarchy_node) {
                 selectedNodeSignature = { type: "chain_hierarchy", chainId: String(info.chain_id || "") };
-            } else if (info.is_shared_clone_block) {
+            } else if (info.is_family_shared_clone_block || info.is_shared_clone_block) {
                 selectedNodeSignature = { type: "shared_block", chainId: String(info.chain_id || "") };
+            } else if (info.is_shared_snapshots_block) {
+                selectedNodeSignature = { type: "shared_snapshots", chainId: String(info.chain_id || "") };
+            } else if (info.is_mapped_exclusive_block || info.is_exclusive_storage_group) {
+                selectedNodeSignature = { type: "exclusive_storage", chainId: String(info.chain_id || "") };
+            } else if (info.is_chain_exclusive_node) {
+                selectedNodeSignature = { type: "chain_exclusive", chainId: String(info.chain_id || "") };
             } else if (info.is_base_share_block) {
                 selectedNodeSignature = { type: "base_share", chainId: String(info.chain_id || "") };
             } else if (info.is_shared_parent_vdisk) {
                 selectedNodeSignature = {
                     type: "shared_parent",
                     lineageId: resolveNodeLineageId(info),
+                    chainId: String(info.chain_id || info.root_chain_id || ""),
+                };
+            } else if (info.is_non_exclusive_usage_block) {
+                selectedNodeSignature = { type: "non_exclusive", chainId: String(info.chain_id || "") };
+            } else if (info.is_unmapped_chain) {
+                selectedNodeSignature = { type: "unmapped_chain", chainId: String(info.chain_id || "") };
+            } else if (info.is_chain_usage_block) {
+                selectedNodeSignature = {
+                    type: "chain_usage",
                     chainId: String(info.chain_id || ""),
+                    displayOnly: !!info.display_only,
                 };
             } else if (info.vdisk_id !== undefined && info.vdisk_id !== null) {
                 selectedNodeSignature = { type: "vdisk", id: String(info.vdisk_id) };
@@ -5006,8 +5154,10 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 if (!chainInView) restoreDiskTreemapFocus();
             } else {
                 if (!isDiskTreemapNode(currentHierarchyNode)) restoreDiskTreemapFocus();
-                if (info.is_shared_clone_block || info.is_shared_parent_vdisk) {
+                if (info.is_family_shared_clone_block || info.is_shared_clone_block || info.is_shared_parent_vdisk) {
                     applyActiveSharedChainBlockHighlight(info);
+                } else if (info.is_shared_snapshots_block || info.is_mapped_exclusive_block || info.is_chain_exclusive_node) {
+                    applyActiveLineageFromNodeData(info);
                 } else if (info.is_base_share_block) {
                     applyActiveLineageFromNodeData(info);
                 } else if (info.vdisk_id || info.chain_id || (info.chain_info && Array.isArray(info.chain_info))) {
@@ -5017,15 +5167,31 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
             if (currentHierarchyNode) renderSpaceSnifferView(currentHierarchyNode);
             
+            const looksLikeContainer = info.container_id !== undefined && info.container_id !== null
+                && String(info.container_id).trim() !== ""
+                && info.children
+                && !(info.name && (String(info.name).startsWith("VM:") || String(info.name).startsWith("VG:")));
             let nodeTypeLabel = info.is_chain_hierarchy_node ? 'VDisk Chain' :
                 info.is_free ? 'Free Storage Space' :
+                info.is_recycle_bin_group ? 'Recycle Bin' :
+                info.is_in_recycle_bin ? 'Recycle Bin VDisk' :
                 info.is_to_remove ? 'Pending Deletion VDisk' :
+                info.is_family_shared_clone_block ? 'Family Shared Clone' :
                 info.is_shared_clone_block ? 'Shared Clone / Snapshot Block' :
-                info.is_base_share_block ? (info.base_share_bug ? 'Base Share Block (BUG)' : 'Base Share Block') :
+                info.is_shared_snapshots_block ? 'Shared Snapshots Block' :
+                info.is_shared_snapshots_group ? 'Shared Snapshots' :
+                info.is_mapped_exclusive_block || info.is_exclusive_storage_group ? 'Exclusive Storage' :
+                info.is_chain_exclusive_node ? 'Chain Exclusive Node' :
+                info.is_base_share_block ? 'Base Share Block' :
+                info.is_non_exclusive_usage_block ? 'Non-exclusive Usage' :
+                info.is_unmapped_chain ? 'Solitary Chain Usage' :
+                info.is_chain_usage_block ? 'Chain Usage' :
+                info.is_unmapped_chain_folder ? 'Unmapped Chains' :
                 info.is_partial_extents_block ? 'Partial Extents Block' :
                 info.is_total_garbage_block ? 'Total Garbage w/o PEG Block' :
                 info.is_explicit_reserve_block ? 'Reserved Available Space Block' :
-                info.is_shared_parent_vdisk ? 'Parent Shared Node' :
+                info.is_shared_parent_vdisk ? 'Family Shared Clone' :
+                looksLikeContainer ? 'Container' :
                 info.children ? 'Container / Entity Group' : 'VDisk Leaf';
             if (info.is_dummy_lineage_root) {
                 nodeTypeLabel += ' [Synthetic Lineage Root (no parent chain)]';
@@ -5036,7 +5202,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
             const inspectorCopyId = inspectorCopyValue(info);
             let fieldsHtml = `
-                <div ${inspectorCopyId ? 'id="inspector-copy-title"' : ""} class="font-bold text-sky-400 text-sm border-b border-slate-700 pb-1 mb-2 break-all">${escapeHtml(inspectorCopyId || getDisplayNodeName(info))}</div>
+                <div ${inspectorCopyId ? 'id="inspector-copy-title"' : ""} class="font-bold text-sky-400 text-sm border-b border-slate-700 pb-1 mb-2 break-words min-w-0 max-w-full" title="${escapeHtml(inspectorCopyId || getDisplayNodeName(info))}">${escapeHtml(inspectorCopyId || getDisplayNodeName(info))}</div>
                 <div><span class="text-slate-400">Node Type:</span> ${nodeTypeLabel}</div>
             `;
 
@@ -5045,28 +5211,39 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 const totalVdisks = Number.isFinite(Number(info.container_vdisk_count))
                     ? Number(info.container_vdisk_count)
                     : totalVdisksLeafFallback;
-                const totalChainIds = d.leaves().filter(leaf => leaf.data.is_shared_clone_block).reduce((acc, leaf) => acc + (leaf.data.member_chain_ids ? leaf.data.member_chain_ids.length : 0), 0);
+                const totalChainIds = d.leaves().filter(leaf => leaf.data.is_shared_clone_block || leaf.data.is_shared_parent_vdisk).reduce((acc, leaf) => {
+                    if (leaf.data.member_chain_ids) return acc + leaf.data.member_chain_ids.length;
+                    return acc + 1;
+                }, 0);
                 const isVmGroupNode = info.name && String(info.name).startsWith("VM:");
+                const isVgGroupNode = info.name && String(info.name).startsWith("VG:");
+                const isContainerNode = info.container_id !== undefined && info.container_id !== null
+                    && String(info.container_id).trim() !== ""
+                    && !isVmGroupNode && !isVgGroupNode
+                    && !isTrailingStorageGroup(info.name)
+                    && info.name !== "Live vDisks"
+                    && info.name !== "Snapshot vDisks"
+                    && info.name !== "Base Share"
+                    && info.name !== "Shared Clones";
 
-                if (info.name === "Shared Clones") {
+                if (info.name === "Shared Clones" || info.name === "Shared Storage" || info.name === "Shared Snapshots") {
                     fieldsHtml += `<div><span class="text-slate-400">Total Chain IDs:</span> <span class="font-mono text-slate-200 font-bold">${totalChainIds}</span></div>`;
                 } else if (info.name === "Base Share") {
                     const snapCount = d.leaves().filter(leaf => leaf.data.is_base_share_block).length;
+                    const countedBytes = Number(info.aggregate_exclusive_bytes || 0);
                     fieldsHtml += `<div><span class="text-slate-400">Base Share Blocks:</span> <span class="font-mono text-slate-200 font-bold">${snapCount}</span></div>`;
+                    fieldsHtml += `<div><span class="text-slate-400">Counted Total:</span> <span class="font-mono text-emerald-300 font-bold">${formatBytes(countedBytes)}</span></div>`;
+                    fieldsHtml += `<div class="text-[10px] text-emerald-300/90 mt-1">All Base Share blocks are counted in container totals</div>`;
+                } else if (isContainerNode) {
+                    if (totalVdisks > 0) fieldsHtml += `<div><span class="text-slate-400">Total VDisks:</span> <span class="font-mono text-slate-200 font-bold">${totalVdisks}</span></div>`;
+                    fieldsHtml += renderContainerInspectorCard(info);
                 } else {
                     if (totalVdisks > 0) fieldsHtml += `<div><span class="text-slate-400">Total VDisks:</span> <span class="font-mono text-slate-200 font-bold">${totalVdisks}</span></div>`;
-                    if (totalChainIds > 0) fieldsHtml += `<div><span class="text-slate-400">Total Shared Chain IDs:</span> <span class="font-mono text-slate-200 font-bold">${totalChainIds}</span></div>`;
-                    if (info.container_id !== undefined && info.container_id !== null && String(info.container_id).trim() !== "") {
-                        fieldsHtml += `<div><span class="text-slate-400">Container ID:</span> <span class="font-mono text-slate-200">${valOrNa(info.container_id)}</span></div>`;
-                    }
-                    if (info.container_used_space_physical || info.container_used_space_physical_bytes !== undefined) {
-                        fieldsHtml += `<div><span class="text-slate-400">Used Space:</span> <span class="font-mono text-amber-300 font-bold">${info.container_used_space_physical || formatBytes(info.container_used_space_physical_bytes || 0)}</span></div>`;
-                    }
-                    if (info.container_max_capacity_physical || info.container_max_capacity_physical_bytes !== undefined) {
-                        fieldsHtml += `<div><span class="text-slate-400">Max Capacity:</span> <span class="font-mono text-emerald-300 font-bold">${info.container_max_capacity_physical || formatBytes(info.container_max_capacity_physical_bytes || 0)}</span></div>`;
-                    }
-                    if (info.explicit_res_logical || info.explicit_res_logical_bytes !== undefined) {
-                        fieldsHtml += `<div><span class="text-slate-400">Explicit Reserved (Logical):</span> <span class="font-mono text-cyan-300 font-bold">${info.explicit_res_logical || formatBytes(info.explicit_res_logical_bytes || 0)}</span></div>`;
+                    if (totalChainIds > 0) {
+                        const chainCountLabel = (info.name && String(info.name).startsWith("Used Space"))
+                            ? "Total Chain:"
+                            : "Total Shared Chain IDs:";
+                        fieldsHtml += `<div><span class="text-slate-400">${chainCountLabel}</span> <span class="font-mono text-slate-200 font-bold">${totalChainIds}</span></div>`;
                     }
                 }
 
@@ -5125,24 +5302,56 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         <div class="text-[10px] text-slate-500">Source: curator_cli display_garbage_report</div>
                     </div>
                 `;
+            } else if (info.is_unmapped_chain || info.is_chain_usage_block) {
+                const terms = info.unmapped_formula_terms || info.shared_formula_terms || {};
+                const stats = info.chain_stats || {};
+                const nestedLeaves = Array.isArray(info.children) ? info.children : [];
+                const nestedVdisks = nestedLeaves.filter(ch => ch && ch.vdisk_id !== undefined && ch.vdisk_id !== null);
+                const title = info.is_chain_usage_block ? "Chain Usage" : "Solitary Chain Usage";
+                const accountingNote = info.is_chain_usage_block
+                    ? `<div class="text-[10px] text-emerald-200/90 bg-emerald-950/40 border border-emerald-500/30 rounded px-2 py-1">Counted under Live vDisks (logical_shared_clone = 0). Snapshot disks stay flat and are not recounted.</div>`
+                    : "";
+                fieldsHtml += `
+                    <div class="mt-2 p-2.5 bg-slate-950/70 border border-amber-500/40 rounded-lg space-y-1.5 font-sans inspector-card overflow-hidden">
+                        <div class="text-xs font-bold text-amber-300 border-b border-slate-800 pb-1">${title}</div>
+                        ${accountingNote}
+                        ${inspectorKvRow("Chain ID:", inspectorEllipsisValue(info.chain_id || info.name, "text-emerald-300 text-[10px]"))}
+                        ${inspectorKvRow("Footprint:", `<span class="font-mono text-amber-300 font-bold text-xs">${formatBytes(info.real_bytes || terms.footprint_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Logical Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.logical_exclusive || stats.logical_exclusive || 0)}</span>`)}
+                        ${inspectorKvRow("Logical Shared Clone:", `<span class="font-mono text-emerald-300">${formatBytes(terms.logical_shared_clone || stats.logical_shared_clone || 0)}</span>`)}
+                        ${inspectorKvRow("RF / Compression:", `<span class="font-mono text-cyan-300">${terms.replication_factor || 2} / ${terms.compression_ratio || 1}</span>`)}
+                        ${inspectorKvRow("Non-exclusive:", `<span class="font-mono text-sky-300">${formatBytes(terms.non_exclusive_bytes || 0)}</span>`)}
+                        <div class="text-[10px] text-slate-500 break-words">((logical_exclusive + logical_shared_clone) × RF) / compression</div>
+                        <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
+                            <div class="text-[10px] text-slate-400 font-medium">Nested vdisks:</div>
+                            <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
+                                ${nestedVdisks.length ? nestedVdisks.map((vd, idx) => `
+                                    <button onclick="selectChainVDisk('${vd.vdisk_id}')"
+                                            class="w-full text-left px-2 py-1 rounded border flex items-center justify-between font-mono text-[10px] bg-slate-800 hover:bg-sky-600 text-slate-200 border-slate-700 transition">
+                                        <span>${idx + 1}. ${vd.vdisk_id}${vd.is_snapshot ? " (snap)" : ""}</span>
+                                        <span class="text-amber-300">${formatBytes(vd.real_bytes || 0)}</span>
+                                    </button>
+                                `).join("") : `<div class="text-slate-500 text-[10px] italic">No nested vdisks</div>`}
+                            </div>
+                        </div>
+                        ${renderInspectorChainFamilySection(info.chain_id || info.name)}
+                    </div>
+                `;
             } else if (info.is_base_share_block) {
                 const terms = info.base_share_formula_terms || {};
-                const bugBorder = info.base_share_bug ? "border-rose-500/50" : "border-indigo-500/40";
-                const bugTitle = info.base_share_bug ? "text-rose-300" : "text-indigo-300";
                 fieldsHtml += `
-                    <div class="mt-2 p-2.5 bg-slate-950/70 border ${bugBorder} rounded-lg space-y-1.5 font-sans">
-                        <div class="text-xs font-bold ${bugTitle} border-b border-slate-800 pb-1">Base Share${info.base_share_bug ? " (BUG)" : ""}</div>
-                        ${info.base_share_bug ? `<div class="text-[11px] text-rose-300 bg-rose-950/40 border border-rose-700/40 rounded px-2 py-1">${escapeHtml(info.base_share_warning || "Base Share is negative — formula bug or incomplete accounting; value is not clamped.")}</div>` : ""}
+                    <div class="mt-2 p-2.5 bg-slate-950/70 border border-indigo-500/40 rounded-lg space-y-1.5 font-sans">
+                        <div class="text-xs font-bold text-indigo-300 border-b border-slate-800 pb-1">Base Share</div>
+                        <div class="text-[10px] text-emerald-200/90 bg-emerald-950/40 border border-emerald-500/30 rounded px-2 py-1">Counted in container totals</div>
                         <div class="flex justify-between items-center"><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[10px] break-all">${escapeHtml(valOrNa(info.chain_id || info.name))}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Base Share:</span> <span class="font-mono ${info.base_share_bug ? 'text-rose-300' : 'text-amber-300'} font-bold text-xs">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
+                        <div class="flex justify-between items-center"><span class="text-slate-400">Base Share:</span> <span class="font-mono text-amber-300 font-bold text-xs">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
                         <div class="flex justify-between items-center"><span class="text-slate-400">Logical Exclusive:</span> <span class="font-mono text-slate-200 font-bold">${formatBytes(terms.logical_exclusive || 0)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Logical Shared Clone:</span> <span class="font-mono text-emerald-300 font-bold">${formatBytes(terms.logical_shared_clone || 0)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">RF / Compression:</span> <span class="font-mono text-slate-200 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Converted Physical:</span> <span class="font-mono text-sky-300 font-bold">${formatBytes(terms.converted_physical || 0)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Live Physical:</span> <span class="font-mono text-slate-200 font-bold">${formatBytes(terms.live_physical || 0)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Same-Chain Snap Physical:</span> <span class="font-mono text-slate-200 font-bold">${formatBytes(terms.same_chain_snapshot_physical || 0)}</span></div>
-                        ${info.base_share_formula_source ? `<div class="flex justify-between items-center"><span class="text-slate-400">Formula:</span> <span class="font-mono text-cyan-300 text-[10px]">${valOrNa(info.base_share_formula_source)}</span></div>` : ""}
-                        <div class="text-[10px] text-slate-500">((excl + clone) × RF / compression) − (live + same-chain snap physical)</div>
+                        <div class="flex justify-between items-center"><span class="text-slate-400">Scaled Exclusive:</span> <span class="font-mono text-sky-300 font-bold">${formatBytes(terms.scaled_exclusive_bytes || 0)}</span></div>
+                        <div class="flex justify-between items-center"><span class="text-slate-400">Live Bytes:</span> <span class="font-mono text-sky-300 font-bold">${formatBytes(terms.live_bytes || 0)}</span></div>
+                        <div class="flex justify-between items-center"><span class="text-slate-400">Snapshot Bytes:</span> <span class="font-mono text-teal-300 font-bold">${formatBytes(terms.snapshot_bytes || 0)}</span></div>
+                        <div class="flex justify-between items-center"><span class="text-slate-400">RF / Compression:</span> <span class="font-mono text-cyan-300">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
+                        ${inspectorFormulaRow("Formula:", info.base_share_formula_source)}
+                        <div class="text-[10px] text-slate-500 break-words">(logical_exclusive × RF / compression) − (live + snapshot)</div>
                         <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
                             <div class="text-[10px] text-slate-400 font-medium">VDisks in this chain:</div>
                             <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
@@ -5160,8 +5369,8 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 } else {
                     fieldsHtml += `<div class="text-slate-500 text-[10px] italic">No associated VDisks found</div>`;
                 }
-                fieldsHtml += `</div></div></div>`;
-            } else if (info.is_shared_clone_block) {
+                fieldsHtml += `</div></div>${renderInspectorChainFamilySection(info.chain_id || info.name)}</div>`;
+            } else if (info.is_shared_clone_block && !info.is_shared_parent_vdisk && !info.is_family_shared_clone_block) {
                 const totalChainIds = info.member_chain_ids ? info.member_chain_ids.length : 0;
                 fieldsHtml += `<div><span class="text-slate-400">Total Chain IDs:</span> <span class="font-mono text-slate-200 font-bold">${totalChainIds}</span></div>
                     <div class="mt-2 p-2.5 bg-slate-950/70 border border-sky-500/40 rounded-lg space-y-1.5 font-sans">
@@ -5172,8 +5381,8 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                             <div class="flex justify-between items-center"><span class="text-slate-400">Total Phys PEG:</span> <span class="font-mono text-emerald-400 font-bold">${info.formatted_total_peg || info.formatted_max_peg || "0 KiB"}</span></div>
                             <div class="flex justify-between items-center"><span class="text-slate-400">Max Log Clone:</span> <span class="font-mono text-sky-400 font-bold">${info.formatted_logical_clone}</span></div>
                             <div class="flex justify-between items-center"><span class="text-slate-400">Est Phys Clone (2x):</span> <span class="font-mono text-emerald-400 font-bold">${info.formatted_physical_clone || formatBytes(info.logical_clone_bytes ? info.logical_clone_bytes * 2 : 0)}</span></div>
-                            ${info.shared_formula_source ? `<div class="flex justify-between items-center"><span class="text-slate-400">Shared Formula:</span> <span class="font-mono text-cyan-300">${valOrNa(info.shared_formula_source)}</span></div>` : ""}
-                            ${info.shared_formula_terms ? `<div class="text-[10px] text-slate-400">Terms: live=${formatBytes(info.shared_formula_terms.logical_live || 0)}, clone=${formatBytes(info.shared_formula_terms.logical_shared_clone || 0)}, peg=${formatBytes(info.shared_formula_terms.physical_peg || 0)}, exclusive_sum=${formatBytes(info.shared_formula_terms.exclusive_sum || 0)}</div>` : ""}
+                            ${inspectorFormulaRow("Shared Formula:", info.shared_formula_source)}
+                            ${info.shared_formula_terms ? `<div class="text-[10px] text-slate-400 break-words">Terms: live=${formatBytes(info.shared_formula_terms.logical_live || 0)}, clone=${formatBytes(info.shared_formula_terms.logical_shared_clone || 0)}, peg=${formatBytes(info.shared_formula_terms.physical_peg || 0)}, exclusive_sum=${formatBytes(info.shared_formula_terms.exclusive_sum || 0)}</div>` : ""}
                         </div>
 
                         <!-- NEW: Multi-Branch Topology Visualizer -->
@@ -5203,80 +5412,129 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 } else {
                     fieldsHtml += `<div class="text-slate-500 text-[10px] italic">No associated VDisks found</div>`;
                 }
-                fieldsHtml += `</div></div></div>`;
-            } else if (info.is_shared_parent_vdisk) {
-                const leafRows = Array.isArray(info.leaf_candidates) ? info.leaf_candidates : [];
-                const mode = getSharedStorageModeForInfo(info);
-                const logicalBytes = getSharedStorageLogicalBytes(info);
-                const physicalBytes = getSharedStoragePhysicalBytes(info);
+                fieldsHtml += `</div></div>${renderInspectorChainFamilySection(info.chain_id || info.root_chain_id || info.name, info.member_chain_ids)}</div>`;
+            } else if (info.is_non_exclusive_usage_block) {
                 const terms = info.shared_formula_terms || {};
-                const rf = terms.replication_factor || info.replication_factor || 2;
-                const compression = terms.compression_ratio || info.compression_ratio || 1;
-                const lid = resolveNodeLineageId(info) || "";
-                const chainRows = (leafRows.length
-                    ? leafRows.map(r => ({ chainId: String(r.chain_id), sharedBytes: Number(r.shared_bytes || 0) }))
-                    : [{ chainId: String(info.selected_shared_chain_id || info.chain_id || ""), sharedBytes: Number(info.shared_storage_bytes || info.real_bytes || 0) }]
-                ).filter(r => r.chainId);
+                const fillBase = terms.counted_bytes != null
+                    ? terms.counted_bytes
+                    : (terms.chain_usage_bytes != null ? terms.chain_usage_bytes : terms.footprint_bytes);
                 fieldsHtml += `
-                    <div class="mt-2 p-2.5 bg-slate-950/70 border border-sky-500/40 rounded-lg space-y-1.5 font-sans">
-                        <div class="text-xs font-bold text-sky-400 border-b border-slate-800 pb-1 flex items-center justify-between gap-2">
-                            <span>🔗 Root Chain Shared Storage</span>
-                            <button type="button" onclick="toggleSharedStorageModeByLineage('${escapeHtml(lid)}')"
-                                class="px-2 py-0.5 rounded border font-mono text-[10px] font-bold ${mode === "logical" ? "border-emerald-500/60 bg-emerald-900/40 text-emerald-300" : "border-sky-500/60 bg-sky-900/40 text-sky-300"}"
-                                title="Toggle Physical/Logical for this lineage only">
-                                ${mode === "logical" ? "[LOGICAL]" : "[PHYSICAL]"}
-                            </button>
+                    <div class="mt-2 p-2.5 bg-slate-950/70 border border-sky-500/40 rounded-lg space-y-1.5 font-sans inspector-card overflow-hidden">
+                        <div class="text-xs font-bold text-sky-300 border-b border-slate-800 pb-1">Non-exclusive Usage</div>
+                        ${inspectorKvRow("Residual:", `<span class="font-mono text-amber-300 font-bold text-xs">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Chain ID:", inspectorEllipsisValue(info.chain_id, "text-slate-200 text-[10px]"))}
+                        ${inspectorKvRow("Chain-Ex − ∑ vdisk-Ex:", `<span class="font-mono text-slate-200">${formatBytes(fillBase || 0)} − ${formatBytes(terms.exclusive_sum || 0)}</span>`)}
+                        <div class="text-[10px] text-slate-500 break-words">display-only residual fill (vdisks first, rest = residual)</div>
+                        ${renderInspectorChainFamilySection(info.chain_id || info.name)}
+                    </div>
+                `;
+            } else if (info.is_shared_parent_vdisk) {
+                const terms = info.shared_formula_terms || {};
+                const rf = info.replication_factor || terms.replication_factor || 2;
+                const compression = info.compression_ratio || terms.compression_ratio || 1;
+                const rootCid = String(info.chain_id || info.root_chain_id || info.name || "").trim();
+                const memberIds = Array.isArray(info.member_chain_ids) ? info.member_chain_ids : [];
+                const winningCid = terms.winning_chain_id || info.selected_shared_chain_id || rootCid;
+                fieldsHtml += `
+                    <div class="mt-2 p-2.5 bg-slate-950/70 border border-sky-500/40 rounded-lg space-y-1.5 font-sans inspector-card overflow-hidden">
+                        <div class="text-xs font-bold text-sky-400 border-b border-slate-800 pb-1">🔗 Family Shared Clone</div>
+                        ${inspectorKvRow("Display Name:", inspectorEllipsisValue(info.name, "text-slate-200 text-[10px]"))}
+                        ${inspectorKvRow("Root Chain ID:", inspectorEllipsisValue(info.chain_id || info.root_chain_id, "text-emerald-300 text-[10px]"))}
+                        ${inspectorKvRow("Lineage ID:", inspectorEllipsisValue(info.lineage_id, "text-slate-200 text-[10px]"))}
+                        ${inspectorKvRow("Family Shared Clone:", `<span class="font-mono text-amber-300 font-bold text-xs">${formatBytes(info.real_bytes || terms.shared_storage_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Max Logical Shared Clone:", `<span class="font-mono text-emerald-300">${formatBytes(terms.logical_shared_clone || 0)}</span>`)}
+                        ${inspectorKvRow("Winning Chain:", inspectorEllipsisValue(winningCid, "text-sky-300 text-[10px]"))}
+                        ${inspectorKvRow("RF / Compression:", `<span class="font-mono text-cyan-300">${rf} / ${compression}</span>`)}
+                        ${inspectorKvRow("Member Chains:", `<span class="font-mono text-slate-200">${memberIds.length || 1}</span>`)}
+                        ${inspectorKvRow("Name Reason:", `<span class="font-mono text-slate-200 text-[10px]">${escapeHtml(info.display_name_reason || terms.display_name_reason || "n/a")}</span>`)}
+                        ${inspectorFormulaRow("Shared Formula:", info.shared_formula_source || "max_logical_shared_clone_x_rf_div_compression")}
+                        <div class="text-[10px] text-slate-400 break-words">max(logical_shared_clone × RF / compression) over chain family</div>
+                        ${renderInspectorChainFamilySection(rootCid, memberIds, {
+                            rootChainId: rootCid,
+                            chainParentById: info.chain_parent_by_id || null,
+                            familyMergeSource: info.family_merge_source || "",
+                            quadMetrics: true,
+                            memberChainMetrics: info.member_chain_metrics || terms.member_chain_metrics || null,
+                        })}
+                    </div>
+                `;
+            } else if (info.is_shared_snapshots_block) {
+                const terms = info.shared_formula_terms || {};
+                const stats = info.chain_stats || {};
+                const nestVdisks = Array.isArray(info.children) ? info.children.filter(ch => ch && ch.vdisk_id != null) : [];
+                const snapMembers = Array.isArray(info.member_chain_ids) ? info.member_chain_ids : [];
+                const snapRoot = String(info.root_chain_id || info.chain_id || info.name || "").trim();
+                fieldsHtml += `
+                    <div class="mt-2 p-2.5 bg-slate-950/70 border border-slate-500/40 rounded-lg space-y-1.5 font-sans inspector-card overflow-hidden">
+                        <div class="text-xs font-bold text-slate-300 border-b border-slate-800 pb-1">Shared Snapshots</div>
+                        ${inspectorKvRow("Chain ID:", inspectorEllipsisValue(info.chain_id || info.name, "text-emerald-300 text-[10px]"))}
+                        ${inspectorKvRow("Lineage ID:", inspectorEllipsisValue(info.lineage_id, "text-slate-200 text-[10px]"))}
+                        ${inspectorKvRow("Counted:", `<span class="font-mono text-amber-300 font-bold text-xs">${formatBytes(terms.counted_bytes || info.real_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Chain Usage:", `<span class="font-mono text-slate-200">${formatBytes(terms.chain_usage_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Thick Sum:", `<span class="font-mono text-emerald-300">${formatBytes(terms.thick_sum_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Σ VDisk Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.exclusive_sum || 0)}</span>`)}
+                        ${inspectorKvRow("Residual:", `<span class="font-mono text-sky-300">${formatBytes(terms.non_exclusive_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Logical Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.logical_exclusive || stats.logical_exclusive || 0)}</span>`)}
+                        ${inspectorKvRow("RF / Compression:", `<span class="font-mono text-cyan-300">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span>`)}
+                        ${inspectorKvRow("Live Owners:", `<span class="font-mono text-slate-200">${info.live_owner_count != null ? info.live_owner_count : (info.live_owners || []).length}</span>`)}
+                        <div class="text-[10px] text-slate-400 break-words">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
+                        <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
+                            <div class="text-[10px] text-slate-400 font-medium">Nested vdisks (${nestVdisks.length}):</div>
+                            <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
+                                ${nestVdisks.length ? nestVdisks.map((vd, idx) => `
+                                    <button onclick="selectChainVDisk('${escapeHtml(String(vd.vdisk_id))}')"
+                                            class="w-full text-left px-2 py-1 rounded border flex items-center justify-between font-mono text-[10px] bg-slate-800 hover:bg-sky-600 text-slate-200 border-slate-700 transition">
+                                        <span>${idx + 1}. ${escapeHtml(String(vd.vdisk_id))}${vd.is_snapshot ? " (snap)" : ""}${vd.is_thick_prov_vdisk ? " (thick)" : ""}</span>
+                                        <span class="text-amber-300">${formatBytes(vd.real_bytes || 0)}</span>
+                                    </button>
+                                `).join("") : `<div class="text-slate-500 text-[10px] italic">No nested vdisks</div>`}
+                            </div>
                         </div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Display Size:</span> <span class="font-mono text-amber-300 font-bold text-xs">${formatBytes(sharedStorageDisplayBytes(info, mode))}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Physical:</span> <span class="font-mono text-sky-300 font-bold text-xs">${formatBytes(physicalBytes)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Logical:</span> <span class="font-mono text-emerald-300 font-bold text-xs">${formatBytes(logicalBytes)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">RF / Compression:</span> <span class="font-mono text-slate-200 font-bold">${rf} / ${compression}</span></div>
-                        <div class="text-[10px] text-slate-400">Physical: ${escapeHtml(sharedStorageFormulaLabel(info, "physical"))}</div>
-                        <div class="text-[10px] text-slate-400">Logical: ${escapeHtml(sharedStorageFormulaLabel(info, "logical"))}</div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[10px] break-all">${valOrNa(info.lineage_id || info.name)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Root Chain ID:</span> <span class="font-mono text-slate-200 text-[10px] break-all">${valOrNa(info.root_chain_id || info.chain_id)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">Selected Chain:</span> <span class="font-mono text-emerald-300 text-[10px] break-all">${valOrNa(info.selected_shared_chain_id || info.chain_id)}</span></div>
-                        ${info.shared_formula_source ? `<div class="flex justify-between items-center"><span class="text-slate-400">Active Formula:</span> <span class="font-mono text-cyan-300">${valOrNa(info.shared_formula_source)}</span></div>` : ""}
-                        ${info.shared_formula_terms ? `<div class="text-[10px] text-slate-400">Terms: live=${formatBytes(info.shared_formula_terms.logical_live || 0)}, clone=${formatBytes(info.shared_formula_terms.logical_shared_clone || 0)}, peg=${formatBytes(info.shared_formula_terms.physical_peg || 0)}, exclusive_sum=${formatBytes(info.shared_formula_terms.exclusive_sum || 0)}</div>` : ""}
-                        <div class="text-[10px] text-slate-500">Double-click the treemap tile or click the badge to toggle this lineage only. Container totals stay Physical-sized.</div>
-                        ${leafRows.length ? `<div class="text-[10px] text-slate-400 pt-1 border-t border-slate-800">Leaf Candidates: ${leafRows.map(r => `${r.chain_id}:${formatBytes(r.shared_bytes || 0)}`).join(", ")}</div>` : ""}
-                        ${chainRows.length ? `
-                        <div class="mt-2 pt-2 border-t border-slate-800 space-y-2">
-                            <div class="text-[11px] font-bold text-sky-300">VDisk Members Per Chain</div>
-                            ${chainRows.map((chainRow, chainIdx) => {
-                                const members = collectChainVDiskRows(chainRow.chainId);
-                                const maxExclusive = members.length ? Math.max(...members.map(m => m.exclusiveBytes)) : 0;
-                                const totalExclusive = members.reduce((acc, m) => acc + m.exclusiveBytes, 0);
-                                return `
-                                    <div class="p-2 rounded border border-slate-700 bg-slate-900/70">
-                                        <div class="flex justify-between items-center text-[10px] mb-1">
-                                            <span class="font-mono text-sky-300 break-all">Chain ${chainIdx + 1}: ${chainRow.chainId}</span>
-                                            <span class="font-mono text-amber-300">Shared ${formatBytes(chainRow.sharedBytes || 0)}</span>
-                                        </div>
-                                        <div class="text-[10px] text-slate-400 mb-1">
-                                            Members: <span class="font-mono text-slate-200">${members.length}</span>,
-                                            Total Exclusive: <span class="font-mono text-emerald-300">${formatBytes(totalExclusive)}</span>
-                                        </div>
-                                        <div class="max-h-40 overflow-y-auto pr-1 space-y-1.5">
-                                            ${members.length ? members.map((m, idx) => {
-                                                const pct = maxExclusive > 0 ? Math.max(2, Math.round((m.exclusiveBytes / maxExclusive) * 100)) : 2;
-                                                return `
-                                                    <button onclick="selectLineageVDisk('${m.id}')" class="w-full text-left text-[10px]">
-                                                        <div class="flex justify-between items-center mb-0.5">
-                                                            <span class="font-mono text-slate-200">${idx + 1}. ${m.id}</span>
-                                                            <span class="font-mono text-amber-300">${formatBytes(m.exclusiveBytes)}</span>
-                                                        </div>
-                                                        <div class="h-2 bg-slate-800 rounded border border-slate-700">
-                                                            <div class="h-2 bg-sky-500 rounded" style="width:${pct}%"></div>
-                                                        </div>
-                                                    </button>
-                                                `;
-                                            }).join("") : `<div class="text-[10px] text-slate-500 italic">No vdisks found for this chain in current view</div>`}
-                                        </div>
-                                    </div>
-                                `;
-                            }).join("")}
-                        </div>` : ""}
+                        ${renderInspectorChainFamilySection(info.chain_id || info.name, snapMembers, {
+                            rootChainId: snapRoot,
+                            chainParentById: info.chain_parent_by_id || null,
+                            familyMergeSource: info.family_merge_source || "",
+                            quadMetrics: true,
+                            memberChainMetrics: info.member_chain_metrics || terms.member_chain_metrics || null,
+                        })}
+                    </div>
+                `;
+            } else if (info.is_mapped_exclusive_block || info.is_exclusive_storage_group || info.is_chain_exclusive_node) {
+                const leaf = info.is_chain_exclusive_node && Array.isArray(info.children) && info.children[0]
+                    && (info.children[0].is_mapped_exclusive_block || info.children[0].is_exclusive_storage_group)
+                    ? info.children[0] : info;
+                const terms = leaf.shared_formula_terms || info.shared_formula_terms || {};
+                const stats = leaf.chain_stats || info.chain_stats || {};
+                const nestSrc = Array.isArray(leaf.children) ? leaf.children : (Array.isArray(info.children) ? info.children : []);
+                const nestVdisks = nestSrc.filter(ch => ch && ch.vdisk_id != null);
+                fieldsHtml += `
+                    <div class="mt-2 p-2.5 bg-slate-950/70 border border-orange-500/40 rounded-lg space-y-1.5 font-sans inspector-card overflow-hidden">
+                        <div class="text-xs font-bold text-orange-300 border-b border-slate-800 pb-1">Exclusive Storage</div>
+                        ${inspectorKvRow("Chain ID:", inspectorEllipsisValue(info.chain_id || leaf.chain_id || info.name, "text-emerald-300 text-[10px]"))}
+                        ${inspectorKvRow("Lineage ID:", inspectorEllipsisValue(info.lineage_id || leaf.lineage_id, "text-slate-200 text-[10px]"))}
+                        ${inspectorKvRow("Counted:", `<span class="font-mono text-amber-300 font-bold text-xs">${formatBytes(terms.counted_bytes || leaf.real_bytes || info.aggregate_exclusive_bytes || info.real_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Chain Usage:", `<span class="font-mono text-slate-200">${formatBytes(terms.chain_usage_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Thick Sum:", `<span class="font-mono text-emerald-300">${formatBytes(terms.thick_sum_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Σ VDisk Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.exclusive_sum || 0)}</span>`)}
+                        ${inspectorKvRow("Residual:", `<span class="font-mono text-sky-300">${formatBytes(terms.non_exclusive_bytes || 0)}</span>`)}
+                        ${inspectorKvRow("Logical Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.logical_exclusive || stats.logical_exclusive || 0)}</span>`)}
+                        ${inspectorKvRow("RF / Compression:", `<span class="font-mono text-cyan-300">${terms.replication_factor || leaf.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || leaf.compression_ratio || info.compression_ratio || 1}</span>`)}
+                        <div class="text-[10px] text-slate-400 break-words">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
+                        <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
+                            <div class="text-[10px] text-slate-400 font-medium">Nested vdisks (${nestVdisks.length}):</div>
+                            <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
+                                ${nestVdisks.length ? nestVdisks.map((vd, idx) => `
+                                    <button onclick="selectChainVDisk('${escapeHtml(String(vd.vdisk_id))}')"
+                                            class="w-full text-left px-2 py-1 rounded border flex items-center justify-between font-mono text-[10px] bg-slate-800 hover:bg-sky-600 text-slate-200 border-slate-700 transition">
+                                        <span>${idx + 1}. ${escapeHtml(String(vd.vdisk_id))}${vd.is_snapshot ? " (snap)" : ""}${vd.is_thick_prov_vdisk ? " (thick)" : ""}</span>
+                                        <span class="text-amber-300">${formatBytes(vd.real_bytes || 0)}</span>
+                                    </button>
+                                `).join("") : `<div class="text-slate-500 text-[10px] italic">No nested vdisks</div>`}
+                            </div>
+                        </div>
+                        ${renderInspectorChainFamilySection(info.chain_id || leaf.chain_id || info.name, null, {
+                            sizeMetric: "logical_exclusive",
+                        })}
                     </div>
                 `;
 
@@ -5291,30 +5549,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         <div class="flex justify-between items-center"><span class="text-slate-400">Logical Live:</span> <span class="font-mono text-sky-300 font-bold">${formatBytes(stats.logical_live || 0)}</span></div>
                         <div class="flex justify-between items-center"><span class="text-slate-400">Logical Shared Clone:</span> <span class="font-mono text-emerald-300 font-bold">${formatBytes(stats.logical_shared_clone || 0)}</span></div>
                         <div class="flex justify-between items-center"><span class="text-slate-400">PEG:</span> <span class="font-mono text-amber-300 font-bold">${formatBytes(stats.physical_peg || 0)}</span></div>
-                        ${(() => {
-                            const currentChainId = String(info.chain_id || "");
-                            const parentId = chainParentById.get(currentChainId) || "";
-                            const childIds = chainChildrenById.get(currentChainId) || [];
-                            return `
-                                <div class="mt-2 p-2 bg-slate-950/70 border border-emerald-500/30 rounded-lg space-y-1 text-[11px]">
-                                    <div class="font-bold text-emerald-300 border-b border-slate-800 pb-0.5 mb-1">Family</div>
-                                    <div><span class="text-slate-400">Parent:</span>
-                                        ${parentId
-                                            ? `<button onclick="selectChainById('${escapeHtml(parentId)}')" class="ml-1 px-1.5 py-0.5 rounded border border-slate-700 bg-slate-900 hover:bg-sky-900 text-sky-300 font-mono text-[10px] break-all">${escapeHtml(parentId)}</button> <span class="ml-1 font-mono text-amber-300">${formatBytes(chainMetricBytesForId(parentId))}</span>`
-                                            : '<span class="font-mono text-slate-500">n/a</span>'}
-                                    </div>
-                                    <div class="pt-1 border-t border-slate-800">
-                                        <div class="text-slate-400 mb-1">Children:</div>
-                                        ${childIds.length ? childIds.map((childId, idx) => `
-                                            <button onclick="selectChainById('${escapeHtml(childId)}')" class="w-full text-left mb-1 px-2 py-1 rounded border border-slate-700 bg-slate-900 hover:bg-sky-900 text-slate-200 font-mono text-[10px]">
-                                                ${idx + 1}. ${escapeHtml(childId)}
-                                                <span class="ml-2 text-amber-300">${formatBytes(chainMetricBytesForId(childId))}</span>
-                                            </button>
-                                        `).join("") : `<div class="text-slate-500 italic">No children</div>`}
-                                    </div>
-                                </div>
-                            `;
-                        })()}
+                        ${renderInspectorChainFamilySection(info.chain_id)}
                         <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
                             <div class="text-[10px] text-slate-400 font-medium">VDisks in this chain:</div>
                             <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
@@ -5369,7 +5604,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                             <div class="flex justify-between"><span class="text-slate-400">Logical Shared Clone:</span> <span class="font-mono text-emerald-300 font-bold">${formatBytes(info.chain_stats.logical_shared_clone || 0)}</span></div>
                             <div class="flex justify-between"><span class="text-slate-400">Logical Exclusive Snap:</span> <span class="font-mono text-purple-300 font-bold">${formatBytes(info.chain_stats.logical_exclusive_snapshot || 0)}</span></div>
                             <div class="flex justify-between border-t border-slate-800 pt-0.5 mt-0.5"><span class="text-slate-400">Physical PEG:</span> <span class="font-mono text-amber-300 font-bold">${formatBytes(info.chain_stats.physical_peg || 0)}</span></div>
-                            ${info.shared_formula_source ? `<div class="pt-1 border-t border-slate-800"><span class="text-slate-400">Shared Formula:</span> <span class="font-mono text-cyan-300">${valOrNa(info.shared_formula_source)}</span></div>` : ""}
+                            ${info.shared_formula_source ? `<div class="pt-1 border-t border-slate-800">${inspectorFormulaRow("Shared Formula:", info.shared_formula_source)}</div>` : ""}
                         </div>
                     `;
                 }
@@ -5383,7 +5618,7 @@ print("[8/8] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                             <div class="font-bold text-cyan-300 border-b border-slate-800 pb-0.5 mb-1">Source Comparison</div>
                             <div><span class="text-slate-400">Primary Source:</span> <span class="font-mono text-slate-200">${sourceLabel}</span></div>
                             <div><span class="text-slate-400">Curator:</span> <span class="font-mono text-emerald-300">${curatorVal}</span></div>
-                            ${(info.shared_storage_curator_estimated_bytes !== undefined || info.curator_shared_estimated_bytes !== undefined) ? `<div><span class="text-slate-400">Shared Formula:</span> <span class="font-mono text-cyan-300">${formulaSource}</span></div>` : ""}
+                            ${(info.shared_storage_curator_estimated_bytes !== undefined || info.curator_shared_estimated_bytes !== undefined) ? inspectorFormulaRow("Shared Formula:", formulaSource) : ""}
                             ${formulaTerms ? `<div class="text-[10px] text-slate-400">Terms: live=${formatBytes(formulaTerms.logical_live || 0)}, clone=${formatBytes(formulaTerms.logical_shared_clone || 0)}, peg=${formatBytes(formulaTerms.physical_peg || 0)}, exclusive_sum=${formatBytes(formulaTerms.exclusive_sum || 0)}</div>` : ""}
                             ${info.is_lineage_root_accounted ? `<div class="text-[10px] text-emerald-300">Root-only accounting: shared space is counted once at lineage root.</div>` : ""}
                             ${info.immediate_parent_ids && info.immediate_parent_ids.length > 0 ? `<div class="text-[10px] text-slate-400">Referenced parent nodes: ${info.immediate_parent_ids.join(", ")}</div>` : ""}
