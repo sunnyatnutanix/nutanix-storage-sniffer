@@ -91,6 +91,64 @@ SCAN_EVENT_POLL_SEC = 0.2
 scan_jobs = {}
 scan_jobs_lock = threading.Lock()
 
+# Stage-1 treemap pipeline steps (1-10 backend, 11-12 client).
+PROCESS_STEP_TOTAL = 12
+PROCESS_STEP_WEIGHTS = {
+    1: 5,    # extract / load sections
+    2: 15,   # parse vdisks + parent links
+    3: 25,   # parse containers / VMs / VGs / SP
+    4: 40,   # parse curator usage / chain / garbage / DRR
+    5: 50,   # classify vdisk nodes
+    6: 60,   # build chain trees / families
+    7: 70,   # Family Shared Clone tiles
+    8: 85,   # Exclusive / Shared Snapshots nests (end of nest loop)
+    9: 90,   # Recycle Bin + garbage + reserve
+    10: 92,  # assemble storage-pool tree
+    11: 96,  # client: d3 hierarchy + indexes
+    12: 100, # client: treemap paint + inspector
+}
+
+
+def _process_percent_for_step(step: int) -> int:
+    try:
+        step_i = int(step)
+    except Exception:
+        return 0
+    if step_i in PROCESS_STEP_WEIGHTS:
+        return int(PROCESS_STEP_WEIGHTS[step_i])
+    if step_i <= 0:
+        return 0
+    return min(100, int(round(100.0 * step_i / max(1, PROCESS_STEP_TOTAL))))
+
+
+class ProcessProgress:
+    """Weighted progress reporter for Stage-1 treemap pipeline."""
+
+    def __init__(self, callback=None, phase: str = "process"):
+        self.callback = callback
+        self.phase = phase
+        self.started_at = time.time()
+        self.total = PROCESS_STEP_TOTAL
+
+    def emit(self, step: int, message: str, percent: int = None):
+        if not self.callback:
+            return
+        step_i = int(step or 0)
+        pct = int(percent) if percent is not None else _process_percent_for_step(step_i)
+        pct = max(0, min(100, pct))
+        elapsed_ms = int((time.time() - self.started_at) * 1000)
+        try:
+            self.callback(
+                step=step_i,
+                total=self.total,
+                message=str(message or ""),
+                phase=self.phase,
+                percent=pct,
+                elapsed_ms=elapsed_ms,
+            )
+        except Exception:
+            logger.debug("process progress callback failed", exc_info=True)
+
 STATIC_DIR = "app/static"
 if not os.path.exists(STATIC_DIR):
     STATIC_DIR = "static" 
@@ -130,6 +188,17 @@ def _publish_scan_event(scan_id: str, event_type: str, payload: dict):
         job["updated_at"] = now
 
 
+def _publish_process_progress(job_id: str, *, step: int, total: int, message: str,
+                              phase: str = "process", percent: int = 0, elapsed_ms: int = 0):
+    _publish_scan_event(job_id, "step", {
+        "step": f"{int(step)}/{int(total)}",
+        "phase": phase,
+        "percent": int(percent),
+        "message": message,
+        "elapsed_ms": int(elapsed_ms),
+    })
+
+
 def _run_scan_job(scan_id: str, req: ScanRequest):
     with scan_jobs_lock:
         job = scan_jobs.get(scan_id)
@@ -140,12 +209,40 @@ def _run_scan_job(scan_id: str, req: ScanRequest):
     try:
         collector = CVMCollector(host=req.cvm_ip, username=req.username, password=req.password)
 
-        def _on_progress(step_fraction: str, message: str):
-            _publish_scan_event(scan_id, "step", {"step": step_fraction, "message": f"[{step_fraction}] {message}"})
+        def _on_collect_progress(step_fraction: str, message: str):
+            # Collector phase: map n/9 into 0-40% so process phase can own 40-92%.
+            pct = 0
+            try:
+                num_s, den_s = str(step_fraction).split("/", 1)
+                num_i = max(0, int(num_s))
+                den_i = max(1, int(den_s))
+                pct = int(round(40.0 * num_i / den_i))
+            except Exception:
+                pct = 0
+            _publish_scan_event(scan_id, "step", {
+                "step": str(step_fraction),
+                "phase": "collect",
+                "percent": pct,
+                "message": f"[{step_fraction}] {message}",
+            })
 
-        raw_output = collector.fetch_all_cvm_data(progress_callback=_on_progress)
+        raw_output = collector.fetch_all_cvm_data(progress_callback=_on_collect_progress)
         persist_raw_cvm_output(raw_output)
-        result = process_raw_logs(raw_output, run_id="live-ssh")
+        _publish_scan_event(scan_id, "status", {
+            "phase": "process",
+            "percent": 40,
+            "message": "Collection complete. Building treemap model…",
+        })
+
+        def _on_process_progress(**kwargs):
+            # Remap process 0-92 onto overall 40-92 so collect+process share one bar.
+            raw_pct = int(kwargs.get("percent", 0) or 0)
+            overall = 40 + int(round((max(0, min(92, raw_pct)) / 92.0) * 52))
+            payload = dict(kwargs)
+            payload["percent"] = overall
+            _publish_process_progress(scan_id, **payload)
+
+        result = process_raw_logs(raw_output, run_id="live-ssh", progress_callback=_on_process_progress)
         with scan_jobs_lock:
             job = scan_jobs.get(scan_id)
             if not job:
@@ -153,7 +250,11 @@ def _run_scan_job(scan_id: str, req: ScanRequest):
             job["result"] = result
             job["status"] = "done"
             job["updated_at"] = time.time()
-        _publish_scan_event(scan_id, "done", {"message": "Live scan completed."})
+        _publish_scan_event(scan_id, "done", {
+            "message": "Live scan completed.",
+            "phase": "process",
+            "percent": 92,
+        })
     except Exception as e:
         logger.error(f"SSH Scan job failed: {str(e)}")
         with scan_jobs_lock:
@@ -1172,13 +1273,17 @@ def _extract_parent_links(vdisks: list):
     return parent_by_child, children_by_parent
 
 
-def process_container_chain_graph_logs(sections: dict):
+def process_container_chain_graph_logs(sections: dict, progress_callback=None):
+    progress = ProcessProgress(progress_callback, phase="process")
+    progress.emit(1, "Loading log sections for treemap pipeline")
+
     collector_timing = {}
     try:
         collector_timing = json.loads(sections.get("===COLLECTOR_TIMING_START===", "") or "{}")
     except Exception:
         collector_timing = {}
 
+    progress.emit(2, "Parsing vdisks and parent links")
     vdisks = parse_vdisk_configure_printer(sections.get("===VDISK_CFG_START===", ""))
     vdisk_by_id = {str(vd.get("vdisk_id")): vd for vd in vdisks if vd.get("vdisk_id") is not None}
     parent_by_child, children_by_parent = _extract_parent_links(vdisks)
@@ -1212,16 +1317,20 @@ def process_container_chain_graph_logs(sections: dict):
             cur = str(parent_by_child.get(cur) or "")
             depth += 1
         return depth
+
+    progress.emit(3, "Parsing containers, VMs, VGs, and storage pool")
     containers = parse_ncli_containers_detailed(sections.get("===NCLI_CTR_START===", ""))
     vms = parse_ncli_vms(sections.get("===NCLI_VM_START===", ""))
     vgs = parse_ncli_volume_groups(sections.get("===NCLI_VG_START===", ""))
+    sp_info = parse_ncli_storage_pool(sections.get("===NCLI_SP_START===", ""))
+
+    progress.emit(4, "Parsing curator usage, chain usage, garbage, and data reduction")
     usage_map = parse_curator_usage(sections.get("===CURATOR_START===", ""))
     chain_usage_map = parse_curator_chain_usage(sections.get("===CURATOR_CHAIN_USAGE_START===", ""))
     garbage_map = parse_curator_garbage_report(sections.get("===CURATOR_GARBAGE_START===", ""))
     data_reduction_map = parse_curator_data_reduction_report(
         sections.get("===CURATOR_DATA_REDUCTION_START===", "")
     )
-    sp_info = parse_ncli_storage_pool(sections.get("===NCLI_SP_START===", ""))
 
     vm_by_vdisk_id = {}
     vm_by_owner_key = {}
@@ -1347,6 +1456,7 @@ def process_container_chain_graph_logs(sections: dict):
             chain_nodes[parent_chain].child_chain_ids.add(child_chain)
 
     container_by_id = {str(c.get("id_short")): c for c in containers if c.get("id_short") is not None}
+    progress.emit(5, "Classifying vdisk nodes and entity groups")
     vdisk_nodes = {}
     for vd in vdisks:
         vdisk_id = str(vd.get("vdisk_id") or "").strip()
@@ -1570,6 +1680,7 @@ def process_container_chain_graph_logs(sections: dict):
         else:
             no_lineage_chains.add(cid)
 
+    progress.emit(6, "Building chain trees and families")
     chain_trees = []
     for lid in sorted(lineage_buckets.keys()):
         members = lineage_buckets[lid]
@@ -1699,7 +1810,9 @@ def process_container_chain_graph_logs(sections: dict):
 
     container_nodes = []
     total_physical = 0
-    for container_id, cg in container_graphs.items():
+    container_graph_items = list(container_graphs.items())
+    container_count = max(1, len(container_graph_items))
+    for container_idx, (container_id, cg) in enumerate(container_graph_items):
         c = container_by_id.get(container_id, {})
         container_children = []
         c_total = 0
@@ -1910,6 +2023,11 @@ def process_container_chain_graph_logs(sections: dict):
         chain_usage_total = 0
         all_container_chains = set()
 
+        progress.emit(
+            7,
+            f"Building Family Shared Clone tiles ({cg.container_name})",
+            percent=70 + int(5 * container_idx / container_count),
+        )
         for tree in cg.chain_trees:
             root_cid = str(tree.root_chain_id or "").strip()
             members = [str(c).strip() for c in (tree.member_chain_ids or []) if str(c).strip()]
@@ -1993,9 +2111,17 @@ def process_container_chain_graph_logs(sections: dict):
             if vnode and vnode.chain_id:
                 all_container_chains.add(str(vnode.chain_id))
 
-        for cid in sorted(all_container_chains):
-            if not _chain_in_this_container(cid):
-                continue
+        nest_chain_ids = [cid for cid in sorted(all_container_chains) if _chain_in_this_container(cid)]
+        nest_total = max(1, len(nest_chain_ids))
+        for nest_idx, cid in enumerate(nest_chain_ids):
+            # Step 8 spans 70→85 across containers; bump within each nest loop.
+            nest_pct = 70 + int(15 * (container_idx + ((nest_idx + 1) / nest_total)) / container_count)
+            if nest_idx == 0 or nest_idx + 1 == nest_total or (nest_idx + 1) % 25 == 0:
+                progress.emit(
+                    8,
+                    f"Building exclusive nests ({cg.container_name}: {nest_idx + 1}/{nest_total})",
+                    percent=min(85, nest_pct),
+                )
             stats = chain_usage_map.get(cid, {}) or {}
             logical_exclusive = int(stats.get("logical_exclusive", 0) or 0)
             chain_usage = scale_chain_metric(logical_exclusive)
@@ -2006,6 +2132,8 @@ def process_container_chain_graph_logs(sections: dict):
                 cid, chain_usage, owner_filter=owner_filter
             )
             counted = int(max(chain_usage, thick_sum))
+            # Thick floor won max(chain_usage, thick_sum) → mark for Thick Provisioned legend.
+            has_thick_provision = bool(thick_sum > chain_usage)
             # Recycle exclusives move to the Recycle Bin block; keep parent tile =
             # live/snap exclusives + residual (counted − recycle).
             block_bytes = int(max(0, counted - recycle_sum))
@@ -2022,6 +2150,7 @@ def process_container_chain_graph_logs(sections: dict):
                 "recycle_sum": recycle_sum,
                 "non_exclusive_bytes": residual,
                 "exclusive_storage_bytes": block_bytes,
+                "has_thick_provision": has_thick_provision,
                 "formula": "max(logical_exclusive * RF / compression, sum(thick_scaled))",
             }
             chain_stats = {
@@ -2033,7 +2162,7 @@ def process_container_chain_graph_logs(sections: dict):
             }
             display_source = (
                 "max_chain_usage_or_thick_sum"
-                if thick_sum > chain_usage
+                if has_thick_provision
                 else "logical_exclusive_x_rf_div_compression"
             )
             if len(owners) == 1:
@@ -2045,6 +2174,7 @@ def process_container_chain_graph_logs(sections: dict):
                     "lineage_id": lineage_id or None,
                     "is_mapped_exclusive_block": True,
                     "is_exclusive_storage_group": True,
+                    "has_thick_provision": has_thick_provision,
                     "real_bytes": block_bytes,
                     "aggregate_exclusive_bytes": block_bytes,
                     "formatted_size": format_bytes(block_bytes),
@@ -2082,6 +2212,7 @@ def process_container_chain_graph_logs(sections: dict):
                     "root_chain_id": fam_root,
                     "lineage_id": lineage_id or None,
                     "is_shared_snapshots_block": True,
+                    "has_thick_provision": has_thick_provision,
                     "real_bytes": block_bytes,
                     "aggregate_exclusive_bytes": block_bytes,
                     "formatted_size": format_bytes(block_bytes),
@@ -2114,7 +2245,7 @@ def process_container_chain_graph_logs(sections: dict):
         shared_snapshots_total = sum(int(n.get("real_bytes", 0) or 0) for n in shared_snapshot_blocks)
         if shared_snapshot_blocks:
             shared_children.append({
-                "name": "Shared Snapshots",
+                "name": "Snapshots / Files",
                 "is_shared_snapshots_group": True,
                 "aggregate_exclusive_bytes": shared_snapshots_total,
                 "formatted_size": format_bytes(shared_snapshots_total),
@@ -2156,8 +2287,13 @@ def process_container_chain_graph_logs(sections: dict):
                     "children": chain_nodes_out,
                 })
 
-        # Recycle Bin: fill with in_recycle_bin vdisks (curator exclusive).
-        # Their exclusives were subtracted from chain exclusive/shared residual above.
+        progress.emit(
+            9,
+            f"Building Recycle Bin, garbage, and reserve ({cg.container_name})",
+            percent=85 + int(5 * (container_idx + 1) / container_count),
+        )
+        # Recycle Bin: in_recycle_bin vdisk exclusives (moved out of chain nests above).
+        # These bytes ARE part of container totals (chain_usage_total += recycle_total).
         recycle_children = []
         recycle_total = 0
         recycle_vids = list(cg.entity_groups.get("Recycle Bin") or [])
@@ -2174,10 +2310,10 @@ def process_container_chain_graph_logs(sections: dict):
             leaf["formatted_size"] = format_bytes(curator_excl)
             leaf["display_source"] = "curator_cli"
             leaf["is_in_recycle_bin"] = True
-            leaf["skip_from_container_rollup"] = True
-            leaf["display_only"] = True
             leaf["nested_under_recycle_bin"] = True
-            leaf["include_in_aggregate"] = False
+            leaf["include_in_aggregate"] = True
+            leaf["skip_from_container_rollup"] = False
+            leaf["display_only"] = False
             if curator_excl > 0:
                 leaf["value"] = curator_excl
                 recycle_total += curator_excl
@@ -2200,6 +2336,7 @@ def process_container_chain_graph_logs(sections: dict):
                 "aggregate_exclusive_bytes": recycle_total,
                 "formatted_size": format_bytes(recycle_total),
                 "real_bytes": recycle_total,
+                "include_in_aggregate": True,
                 "container_name": cg.container_name,
                 "children": recycle_children,
             }
@@ -2207,6 +2344,7 @@ def process_container_chain_graph_logs(sections: dict):
             if recycle_total <= 0:
                 recycle_block["value"] = 1
             container_children.append(recycle_block)
+            # Count Recycle Bin in container total (exclusives were removed from chain nests).
             chain_usage_total += recycle_total
 
         c_total = chain_usage_total
@@ -2215,41 +2353,35 @@ def process_container_chain_graph_logs(sections: dict):
         garbage_info = garbage_map.get(str(container_id), {}) or {}
         partial_extents_bytes = int(garbage_info.get("partial_extents_bytes", 0) or 0)
         total_garbage_bytes = int(garbage_info.get("total_garbage_wo_peg_bytes", 0) or 0)
+        # Flat leaves (no wrapper folder): treemap has no title bar; tree has no expand folder.
         if partial_extents_bytes > 0:
             container_children.append({
                 "name": "Partial Extents",
+                "is_partial_extents_block": True,
+                "container_id": container_id,
+                "container_name": cg.container_name,
+                "value": partial_extents_bytes,
+                "real_bytes": partial_extents_bytes,
                 "aggregate_exclusive_bytes": partial_extents_bytes,
                 "formatted_size": format_bytes(partial_extents_bytes),
-                "children": [{
-                    "name": "Partial Extents",
-                    "is_partial_extents_block": True,
-                    "container_id": container_id,
-                    "container_name": cg.container_name,
-                    "value": partial_extents_bytes,
-                    "real_bytes": partial_extents_bytes,
-                    "formatted_size": format_bytes(partial_extents_bytes),
-                    "display_source": "curator_display_garbage_report",
-                }],
+                "display_source": "curator_display_garbage_report",
             })
         if total_garbage_bytes > 0:
             container_children.append({
                 "name": "Total Garbage w/o PEG",
+                "is_total_garbage_block": True,
+                "container_id": container_id,
+                "container_name": cg.container_name,
+                "value": total_garbage_bytes,
+                "real_bytes": total_garbage_bytes,
                 "aggregate_exclusive_bytes": total_garbage_bytes,
                 "formatted_size": format_bytes(total_garbage_bytes),
-                "children": [{
-                    "name": "Total Garbage w/o PEG",
-                    "is_total_garbage_block": True,
-                    "container_id": container_id,
-                    "container_name": cg.container_name,
-                    "value": total_garbage_bytes,
-                    "real_bytes": total_garbage_bytes,
-                    "formatted_size": format_bytes(total_garbage_bytes),
-                    "display_source": "curator_display_garbage_report",
-                }],
+                "display_source": "curator_display_garbage_report",
             })
 
         explicit_res_bytes = int(c.get("explicit_res_logical_bytes", 0) or 0)
         explicit_res_scaled_bytes = explicit_res_bytes * cg.replication_factor
+        # c_total already includes Shared Storage nests + Recycle Bin.
         other_total = c_total + shared_total + partial_extents_bytes + total_garbage_bytes
         explicit_residual_bytes = explicit_res_scaled_bytes - other_total
         if explicit_residual_bytes > 0:
@@ -2322,6 +2454,7 @@ def process_container_chain_graph_logs(sections: dict):
             "children": container_children,
         })
 
+    progress.emit(10, "Assembling storage pool treemap JSON")
     container_nodes.sort(key=lambda x: int(x.get("aggregate_exclusive_bytes", 0) or 0), reverse=True)
     sp_capacity = sp_info.get("capacity_bytes", 0) or sp_info.get("used_bytes", 0)
     sp_used = sp_info.get("used_bytes", total_physical)
@@ -2351,10 +2484,12 @@ def process_container_chain_graph_logs(sections: dict):
     }
 
 
-def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
+def process_raw_logs(raw_output: str, run_id: str = "run-unknown", progress_callback=None):
+    progress = ProcessProgress(progress_callback, phase="process")
+    progress.emit(1, "Extracting log sections")
     sections = extract_log_sections(raw_output)
     if sections.get("===CURATOR_START===") and sections.get("===VDISK_CFG_START==="):
-        return process_container_chain_graph_logs(sections)
+        return process_container_chain_graph_logs(sections, progress_callback=progress_callback)
 
     vdisk_log = sections.get("===VDISK_CFG_START===", "")
     curator_chain_log = sections.get("===CURATOR_CHAIN_USAGE_START===", "")
@@ -2635,12 +2770,20 @@ def process_raw_logs(raw_output: str, run_id: str = "run-unknown"):
                         container_vdisk_ids.add(str(vid))
 
             c_total_exclusive += e_exclusive
-            e_nodes.append({
-                "name": e_name,
-                "aggregate_exclusive_bytes": e_exclusive,
-                "formatted_size": format_bytes(e_exclusive),
-                "children": v_list
-            })
+            # Flat leaves for Partial Extents / Total Garbage (no folder wrapper).
+            if e_name in ("Partial Extents", "Total Garbage w/o PEG") and len(v_list) == 1:
+                leaf = dict(v_list[0])
+                leaf["aggregate_exclusive_bytes"] = e_exclusive
+                leaf["formatted_size"] = format_bytes(e_exclusive)
+                leaf.pop("children", None)
+                e_nodes.append(leaf)
+            else:
+                e_nodes.append({
+                    "name": e_name,
+                    "aggregate_exclusive_bytes": e_exclusive,
+                    "formatted_size": format_bytes(e_exclusive),
+                    "children": v_list
+                })
         e_nodes.sort(
             key=lambda g: (
                 -int(g.get("aggregate_exclusive_bytes", 0) or 0),
@@ -2802,8 +2945,99 @@ def scan_cvm_result(scan_id: str):
             raise HTTPException(status_code=500, detail=job.get("error") or "scan failed")
         return {"status": status}
 
+def _run_upload_job(job_id: str, raw_text: str, filename: str):
+    with scan_jobs_lock:
+        job = scan_jobs.get(job_id)
+        if not job:
+            return
+        job["status"] = "running"
+        job["updated_at"] = time.time()
+    try:
+        _publish_scan_event(job_id, "status", {
+            "phase": "process",
+            "percent": 0,
+            "message": f"Processing offline log ({filename})…",
+        })
+
+        def _on_process_progress(**kwargs):
+            _publish_process_progress(job_id, **kwargs)
+
+        result = process_raw_logs(
+            raw_text,
+            run_id=f"offline-job:{filename}",
+            progress_callback=_on_process_progress,
+        )
+        with scan_jobs_lock:
+            job = scan_jobs.get(job_id)
+            if not job:
+                return
+            job["result"] = result
+            job["status"] = "done"
+            job["updated_at"] = time.time()
+        _publish_scan_event(job_id, "done", {
+            "message": "Offline log processing completed.",
+            "phase": "process",
+            "percent": 92,
+        })
+    except Exception as e:
+        logger.error(f"Offline upload job failed: {str(e)}")
+        with scan_jobs_lock:
+            job = scan_jobs.get(job_id)
+            if job:
+                job["status"] = "error"
+                job["error"] = str(e)
+                job["updated_at"] = time.time()
+        _publish_scan_event(job_id, "error", {"message": str(e)})
+
+
+@app.post("/api/upload/start")
+async def upload_offline_log_start(file: UploadFile = File(...)):
+    _cleanup_expired_scan_jobs()
+    try:
+        contents = await file.read()
+        raw_text = contents.decode("utf-8", errors="ignore")
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to read upload: {e}")
+
+    job_id = str(uuid.uuid4())
+    filename = file.filename or "offline.log"
+    now = time.time()
+    with scan_jobs_lock:
+        scan_jobs[job_id] = {
+            "scan_id": job_id,
+            "job_type": "upload",
+            "status": "queued",
+            "created_at": now,
+            "updated_at": now,
+            "events": [],
+            "next_seq": 1,
+            "result": None,
+            "error": None,
+            "filename": filename,
+        }
+    _publish_scan_event(job_id, "status", {"message": "Upload queued.", "phase": "process", "percent": 0})
+    worker = threading.Thread(
+        target=_run_upload_job,
+        args=(job_id, raw_text, filename),
+        daemon=True,
+    )
+    worker.start()
+    return {"job_id": job_id, "scan_id": job_id}
+
+
+@app.get("/api/upload/events/{job_id}")
+def upload_offline_events(job_id: str):
+    return scan_cvm_events(job_id)
+
+
+@app.get("/api/upload/result/{job_id}")
+def upload_offline_result(job_id: str):
+    return scan_cvm_result(job_id)
+
+
 @app.post("/api/upload")
 async def upload_offline_log(file: UploadFile = File(...)):
+    """Sync fallback (no SSE). Prefer /api/upload/start for progress UI."""
     try:
         contents = await file.read()
         return process_raw_logs(contents.decode("utf-8", errors="ignore"), run_id=f"offline-single:{file.filename}")

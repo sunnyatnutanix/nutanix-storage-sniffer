@@ -30,7 +30,6 @@
 
         .hamburger {
             cursor: pointer;
-            padding-bottom: 3px;
             position: relative;
             display: inline-block;
             line-height: 0;
@@ -48,9 +47,9 @@
 
         .hamburger .bar {
             display: block;
-            width: 30px;
-            height: 3px;
-            margin: 6px auto;
+            width: 18px;
+            height: 2px;
+            margin: 3.6px auto;
             border-radius: 40px;
             transition: all 0.3s cubic-bezier(0.37, -1.11, 0.79, 2.02);
             background-color: #38bdf8;
@@ -65,7 +64,7 @@
         }
 
         .hamburger input:checked ~ .bar:nth-child(2) {
-            transform: translateY(9.5px) rotate(45deg);
+            transform: translateY(5.7px) rotate(45deg);
         }
 
         .hamburger input:checked ~ .bar:nth-child(3) {
@@ -73,7 +72,7 @@
         }
 
         .hamburger input:checked ~ .bar:nth-child(4) {
-            transform: translateY(-8px) rotate(-45deg);
+            transform: translateY(-4.8px) rotate(-45deg);
         }
 
         .resizer {
@@ -115,6 +114,33 @@
         #inspector-summary {
             max-width: 100%;
             overflow-x: hidden;
+        }
+        #inspector {
+            display: flex;
+            flex-direction: column;
+            min-height: 0;
+        }
+        /* VM/VG exclusive list: fill leftover inspector height; scroll inside the list. */
+        #inspector.inspector-owner-fill {
+            overflow: hidden;
+        }
+        #inspector.inspector-owner-fill #inspector-summary.inspector-fill {
+            flex: 1 1 auto;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+        #inspector.inspector-owner-fill .inspector-vdisk-list-card {
+            flex: 1 1 auto;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+        }
+        #inspector.inspector-owner-fill .inspector-vdisk-list-body {
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
         }
         #inspector-summary > *,
         #inspector .inspector-card {
@@ -482,8 +508,8 @@
     </div>
 
     <!-- Top Connection Header -->
-    <header class="bg-slate-950 border-b border-slate-800 pl-[13.5px] pr-6 py-3 flex flex-nowrap justify-between items-center gap-4 flex-shrink-0 z-20 overflow-x-auto">
-        <div class="flex items-center space-x-3 flex-shrink-0">
+    <header class="bg-slate-950 border-b border-slate-800 pl-[20px] pr-6 py-3 flex flex-nowrap justify-between items-center gap-4 flex-shrink-0 z-20 overflow-x-auto">
+        <div class="flex items-center space-x-2 flex-shrink-0">
             <div class="hamburgers">
                 <label class="hamburger" title="Toggle Sidebar">
                     <input id="sidebar-toggle-btn" type="checkbox" checked aria-label="Toggle Sidebar" aria-expanded="true" onchange="toggleSidebar()">
@@ -505,11 +531,11 @@
             <div class="w-[36rem] flex-shrink-0 h-full">
                 <form id="cvm-form" onsubmit="scanCVM(event)" class="flex items-stretch gap-2 text-xs w-full h-full">
                     <input type="text" id="cvm_ip" placeholder="CVM IP (e.g. 192.168.100.21)" required
-                           class="flex-1 min-w-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
+                           class="flex-1 min-w-0 basis-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
                     <input type="text" id="username" value="nutanix" placeholder="Username" required
-                           class="w-[6.5rem] min-w-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
+                           class="flex-1 min-w-0 basis-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
                     <input type="password" id="password" placeholder="Password" required
-                           class="w-[7.5rem] min-w-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
+                           class="flex-1 min-w-0 basis-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
                     <button type="submit" id="scan-btn"
                             class="w-24 shrink-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-sky-400 transition flex items-center justify-center">
                         Analyze
@@ -518,16 +544,16 @@
 
                 <form id="offline-form" onsubmit="uploadOfflineFile(event)" class="hidden flex items-stretch gap-2 text-xs w-full h-full">
                     <button type="button" id="copy-script-btn" onclick="copyOfflineCommand()"
-                            class="shrink-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-white transition flex items-center justify-center gap-1.5"
+                            class="flex-1 min-w-0 basis-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-white transition flex items-center justify-center gap-1.5"
                             title="Download offline collector script">
                         <span class="leading-none">↓</span>
-                        <span id="copy-script-label">script</span>
+                        <span id="copy-script-label" class="truncate">script</span>
                     </button>
                     <input type="file" id="offline_file" accept=".log,.txt" class="hidden" onchange="onOfflineFileSelected()">
                     <button type="button" id="offline-file-btn" onclick="document.getElementById('offline_file').click()"
-                            class="grow min-w-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-slate-200 transition flex items-center justify-center gap-1.5"
+                            class="flex-1 min-w-0 basis-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-slate-200 transition flex items-center justify-center gap-1.5"
                             title="Upload offline log file">
-                        <span class="text-sm font-bold leading-none">+</span>
+                        <span class="leading-none">↑</span>
                         <span id="offline-file-label" class="truncate">Upload file</span>
                     </button>
                     <button type="submit" id="upload-btn"
@@ -549,7 +575,7 @@
                     <h2 class="flex-1 text-center text-xs font-semibold text-slate-400 uppercase tracking-wider">Storage Hierarchy</h2>
                 </div>
                 <div id="hierarchy-tree-container" class="virtual-tree flex-1 overflow-y-auto overflow-x-hidden bg-slate-950 rounded border border-slate-800 font-sans">
-                    <p class="text-xs text-slate-500 italic text-center p-2">No storage pool loaded.</p>
+                    <p class="text-xs text-slate-500 italic text-center p-2">No metrics data loaded.</p>
                 </div>
             </div>
 
@@ -561,8 +587,8 @@
             <!-- Middle Inspector Section -->
             <div id="inspector-wrapper" class="flex-1 flex flex-col min-h-[100px] mb-2 min-w-0 overflow-hidden flex-shrink-0">
                 <h2 class="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 flex-shrink-0 text-center">Inspector</h2>
-                <div id="inspector" class="flex-1 bg-slate-950 p-3 rounded-lg border border-slate-800 text-xs space-y-2 overflow-y-auto overflow-x-hidden transition-all duration-200 custom-scrollbar min-w-0">
-                    <p class="text-slate-500 text-center">Connect to a CVM or load an offline diagnostic log file.</p>
+                <div id="inspector" class="flex-1 bg-slate-950 p-3 rounded-lg border border-slate-800 text-xs space-y-2 overflow-y-auto overflow-x-hidden transition-all duration-200 custom-scrollbar min-w-0 min-h-0">
+                    <p class="text-slate-500 italic text-center">No metrics data loaded.</p>
                 </div>
             </div>
 
@@ -609,6 +635,16 @@
                 <div id="status-overlay" class="hidden absolute inset-0 bg-slate-950/20 z-30 flex flex-col items-center justify-center space-y-3 p-6 text-center">
                     <div id="spinner" class="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin"></div>
                     <p id="status-text" class="text-sm font-semibold text-sky-400">Analyzing storage usage...</p>
+                    <div id="status-progress-wrap" class="w-full max-w-md space-y-1.5 hidden">
+                        <div class="h-2 w-full bg-slate-800 rounded overflow-hidden border border-slate-700">
+                            <div id="status-progress-bar" class="h-full bg-sky-500 transition-all duration-300" style="width:0%"></div>
+                        </div>
+                        <div class="flex justify-between text-[11px] font-mono text-slate-400">
+                            <span id="status-progress-step">step —</span>
+                            <span id="status-progress-percent">0%</span>
+                            <span id="status-progress-elapsed">0:00</span>
+                        </div>
+                    </div>
                     <div id="error-box" class="hidden text-xs text-red-400 bg-red-950/80 border border-red-800 p-4 rounded max-w-xl text-left font-mono whitespace-pre-wrap"></div>
                 </div>
                 <div id="treemap" class="w-full h-full relative">
@@ -647,6 +683,85 @@
         let chainChildrenById = new Map();
         let isAdvancedPropertiesOpen = false; // Persistent state for the dropdown
         let selectedNodeSignature = null;
+        let statusProgressStartedAt = 0;
+        let statusProgressTimer = null;
+
+        function formatElapsedClock(ms) {
+            const totalSec = Math.max(0, Math.floor(Number(ms || 0) / 1000));
+            const mm = Math.floor(totalSec / 60);
+            const ss = String(totalSec % 60).padStart(2, "0");
+            return `${mm}:${ss}`;
+        }
+
+        function showStatusOverlay(message) {
+            const overlay = document.getElementById("status-overlay");
+            const spinner = document.getElementById("spinner");
+            const errorBox = document.getElementById("error-box");
+            const wrap = document.getElementById("status-progress-wrap");
+            if (overlay) overlay.classList.remove("hidden");
+            if (spinner) spinner.classList.remove("hidden");
+            if (errorBox) errorBox.classList.add("hidden");
+            if (wrap) wrap.classList.remove("hidden");
+            statusProgressStartedAt = Date.now();
+            if (statusProgressTimer) clearInterval(statusProgressTimer);
+            statusProgressTimer = setInterval(() => {
+                const elapsedEl = document.getElementById("status-progress-elapsed");
+                if (elapsedEl) elapsedEl.textContent = formatElapsedClock(Date.now() - statusProgressStartedAt);
+            }, 250);
+            updateStatusProgress({ percent: 0, message: message || "Working…", step: "—" });
+        }
+
+        function hideStatusOverlay() {
+            const overlay = document.getElementById("status-overlay");
+            if (overlay) overlay.classList.add("hidden");
+            if (statusProgressTimer) {
+                clearInterval(statusProgressTimer);
+                statusProgressTimer = null;
+            }
+        }
+
+        function updateStatusProgress({ percent, message, step, elapsed_ms, phase } = {}) {
+            const statusText = document.getElementById("status-text");
+            const bar = document.getElementById("status-progress-bar");
+            const stepEl = document.getElementById("status-progress-step");
+            const pctEl = document.getElementById("status-progress-percent");
+            const elapsedEl = document.getElementById("status-progress-elapsed");
+            const wrap = document.getElementById("status-progress-wrap");
+            if (wrap) wrap.classList.remove("hidden");
+
+            const pct = Math.max(0, Math.min(100, Number.isFinite(Number(percent)) ? Number(percent) : 0));
+            if (statusText && message) {
+                const phasePrefix = phase ? `[${phase}] ` : "";
+                statusText.textContent = `${phasePrefix}${message}`;
+            }
+            if (bar) bar.style.width = `${pct}%`;
+            if (pctEl) pctEl.textContent = `${Math.round(pct)}%`;
+            if (stepEl) stepEl.textContent = step ? `step ${step}` : "step —";
+            const elapsed = (elapsed_ms != null && Number.isFinite(Number(elapsed_ms)))
+                ? Number(elapsed_ms)
+                : (Date.now() - (statusProgressStartedAt || Date.now()));
+            if (elapsedEl) elapsedEl.textContent = formatElapsedClock(elapsed);
+        }
+
+        function applyClientRenderProgress(data) {
+            updateStatusProgress({
+                step: "11/12",
+                phase: "render",
+                percent: 96,
+                message: "Building hierarchy indexes…",
+            });
+            applyScanTreeData(data, { deferHideOverlay: true });
+            updateStatusProgress({
+                step: "12/12",
+                phase: "render",
+                percent: 100,
+                message: "Painting treemap…",
+            });
+            // Allow one paint frame so the bar can reach 100% before hide.
+            requestAnimationFrame(() => {
+                hideStatusOverlay();
+            });
+        }
         
         let activeLegendFilter = null; 
         let currentDrawnNodes = [];
@@ -1027,26 +1142,26 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         const defaultThemeColors = {
             freeSpace: '#2d5a27',
-            pendingDeletion: '#881337',
-            recycleBin: '#b45309',
-            vm: '#228BE6',
-            vg: '#845EF7',
+            pendingDeletion: '#891337',
+            recycleBin: '#cf1e1e',
+            vm: '#188be5',
+            vg: '#845ef6',
             container: '#2e1065',
-            snapshots: '#0CA678',
-            sharedClone: '#15AABF',
-            sharedSnapshots: '#0CA678',
-            exclusiveStorage: '#FF7B29',
-            nonExclusiveUsage: '#647A96',
-            liveVdisks: '#FF7B29',
-            snapshotVdisks: '#0CA678',
-            baseShare: '#15AABF',
-            explicitReserve: '#38D9A9',
-            thickProv: '#66C83A',
+            snapshots: '#00a678',
+            sharedClone: '#00aabf',
+            sharedSnapshots: '#00a678',
+            exclusiveStorage: '#b37d35',
+            nonExclusiveUsage: '#9294a0',
+            liveVdisks: '#b37d35',
+            snapshotVdisks: '#00a678',
+            baseShare: '#00aabf',
+            explicitReserve: '#2dd9a9',
+            thickProv: '#63c83c',
             otherVDisks: '#0369a1',
             vdisk: '#3f5765',
-            activeChain: '#FCC419',
-            partialExtents: '#F03E86',
-            totalGarbage: '#5C6470'
+            activeChain: '#fdc41f',
+            partialExtents: '#f23e86',
+            totalGarbage: '#5c6470'
         };
 
         let themeColors = { ...defaultThemeColors };
@@ -1065,7 +1180,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function loadThemeColors() {
             try {
-                const saved = localStorage.getItem("vdisk_sniffer_colors_v2");
+                const saved = localStorage.getItem("vdisk_sniffer_colors_v3");
                 if (saved) themeColors = { ...defaultThemeColors, ...JSON.parse(saved) };
             } catch (e) {
                 themeColors = { ...defaultThemeColors };
@@ -1163,8 +1278,83 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             ctx.fillText(text, x, y);
         }
 
+        // Fit a single-line label into maxWidth; empty string if even an ellipsis won't fit.
+        function ellipsizeTreemapText(ctx, text, maxWidth) {
+            const raw = String(text || "");
+            if (!raw || maxWidth < 8) return "";
+            if (ctx.measureText(raw).width <= maxWidth) return raw;
+            const ell = "…";
+            if (ctx.measureText(ell).width > maxWidth) return "";
+            let lo = 0;
+            let hi = raw.length;
+            while (lo < hi) {
+                const mid = Math.ceil((lo + hi) / 2);
+                if (ctx.measureText(raw.slice(0, mid) + ell).width <= maxWidth) lo = mid;
+                else hi = mid - 1;
+            }
+            return lo > 0 ? raw.slice(0, lo) + ell : ell;
+        }
+
+        // Progressive parent title: keep the dark header bar; shrink/ellipsize text; never spill.
+        function resolveTreemapTitleText(ctx, label, bytes, maxWidth) {
+            const sizeFull = formatBytes(bytes);
+            const sizeCompact = formatCompactBytes(bytes);
+            const candidates = [
+                `${label} (${sizeFull})`,
+                `${label} (${sizeCompact})`,
+                label,
+                sizeFull,
+                sizeCompact,
+            ];
+            for (const candidate of candidates) {
+                const fitted = ellipsizeTreemapText(ctx, candidate, maxWidth);
+                if (fitted && fitted !== "…") return fitted;
+            }
+            return "";
+        }
+
+        // Progressive leaf usage: prefer value+unit; fall back to one-line compact; never orphan "GiB".
+        function resolveTreemapLeafUsage(ctx, bytes, w, h, textScale) {
+            const parts = formatBytesParts(bytes);
+            const compact = formatCompactBytes(bytes);
+            const pad = 4;
+            const maxW = Math.max(0, w - pad);
+            const maxH = Math.max(0, h - pad);
+
+            // Font capped so two lines stay inside the tile (avoids value clipped → unit-only).
+            const twoLineFont = Math.max(
+                0,
+                Math.min(
+                    Math.round(11 * textScale),
+                    Math.floor(maxH / 2.5),
+                    Math.floor(maxW / Math.max(Math.max(parts.value.length, parts.unit.length) * 0.62, 1))
+                )
+            );
+            if (twoLineFont >= 7 && w >= 36 && h >= 30) {
+                ctx.font = `bold ${twoLineFont}px monospace`;
+                if (ctx.measureText(parts.value).width <= maxW && ctx.measureText(parts.unit).width <= maxW) {
+                    return { mode: "two-line", value: parts.value, unit: parts.unit, fontPx: twoLineFont };
+                }
+            }
+
+            const oneLineFont = Math.max(
+                0,
+                Math.min(
+                    Math.round(11 * textScale),
+                    Math.floor(maxH * 0.55),
+                    Math.floor(maxW / Math.max(compact.length * 0.62, 1))
+                )
+            );
+            if (oneLineFont >= 7 && w >= 28 && h >= 16) {
+                ctx.font = `bold ${oneLineFont}px monospace`;
+                const fitted = ellipsizeTreemapText(ctx, compact, maxW);
+                if (fitted && fitted !== "…") return { mode: "compact", text: fitted, fontPx: oneLineFont };
+            }
+            return { mode: "none" };
+        }
+
         function saveThemeColors() {
-            try { localStorage.setItem("vdisk_sniffer_colors_v2", JSON.stringify(themeColors)); } catch (e) {}
+            try { localStorage.setItem("vdisk_sniffer_colors_v3", JSON.stringify(themeColors)); } catch (e) {}
             updateColorSwatches();
         }
 
@@ -1389,13 +1579,13 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (data && data.is_total_garbage_block) return "totalGarbage";
             if (data && data.is_non_exclusive_usage_block) return "nonExclusiveUsage";
             if (data && data.is_base_share_block) return "sharedClone";
-            if (data && (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Shared Snapshots")) return "snapshots";
+            if (data && (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Snapshots / Files" || data.name === "Shared Snapshots")) return "snapshots";
             if (data && (data.is_mapped_exclusive_block || data.is_exclusive_storage_group || data.name === "Exclusive Storage")) return "otherVDisks";
             if (data && (data.is_family_shared_clone_block || data.is_shared_parent_vdisk || data.is_shared_storage_block || data.is_shared_clone_block)) return "sharedClone";
             const mapped = String((data && data.mapped_entity_name) || data.name || "");
             if (mapped.startsWith("VM:")) return "vm";
             if (mapped.startsWith("VG:")) return "vg";
-            if (mapped === "Snapshots" || mapped === "Snapshot vDisks" || mapped === "Shared Snapshots") return "snapshots";
+            if (mapped === "Snapshots" || mapped === "Snapshot vDisks" || mapped === "Snapshots / Files" || mapped === "Shared Snapshots") return "snapshots";
             if (mapped === "Exclusive Storage") return "otherVDisks";
             if (mapped === "Live vDisks") return "liveVdisks";
             if (mapped === "Base Share") return "sharedClone";
@@ -1419,7 +1609,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const mutCategory = resolveVdiskMutabilityCategory(data);
             if (mutCategory) return mutCategory;
             if (data.is_non_exclusive_usage_block || data.name === "Non-exclusive Usage") return 'nonExclusiveUsage';
-            if (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Shared Snapshots") return 'snapshots';
+            // Chain exclusive / shared-snapshots where thick_sum won max(chain_usage, thick_sum).
+            if (data.has_thick_provision) return 'thickProv';
+            if (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Snapshots / Files" || data.name === "Shared Snapshots") return 'snapshots';
             if (data.is_mapped_exclusive_block || data.is_exclusive_storage_group || data.name === "Exclusive Storage") return 'otherVDisks';
             if (data.is_chain_exclusive_node) return 'otherVDisks';
             if (data.is_family_shared_clone_block || data.is_shared_parent_vdisk || data.is_shared_storage_block || data.is_shared_storage_group || data.name === "Shared Storage") return 'sharedClone';
@@ -1479,7 +1671,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 }
             }
             if (data.is_non_exclusive_usage_block || data.name === "Non-exclusive Usage") return themeColors.nonExclusiveUsage;
-            if (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Shared Snapshots") return themeColors.snapshots;
+            // Chain exclusive / shared-snapshots where thick_sum won max(chain_usage, thick_sum).
+            if (data.has_thick_provision) return themeColors.thickProv;
+            if (data.is_shared_snapshots_block || data.is_shared_snapshots_group || data.name === "Snapshots / Files" || data.name === "Shared Snapshots") return themeColors.snapshots;
             if (data.is_mapped_exclusive_block || data.is_exclusive_storage_group || data.name === "Exclusive Storage") return themeColors.liveVdisks;
             if (data.is_chain_exclusive_node) return themeColors.liveVdisks;
             if (data.is_family_shared_clone_block || data.is_shared_parent_vdisk || data.is_shared_storage_block || data.is_shared_storage_group || data.name === "Shared Storage") return themeColors.sharedClone;
@@ -2890,16 +3084,14 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const offlineFile = fileInput.files[0];
 
             const btn = document.getElementById("upload-btn");
-            const overlay = document.getElementById("status-overlay");
             const spinner = document.getElementById("spinner");
             const statusText = document.getElementById("status-text");
             const errorBox = document.getElementById("error-box");
 
             btn.disabled = true;
-            overlay.classList.remove("hidden");
-            spinner.classList.remove("hidden");
+            clearAnalysisUI();
+            showStatusOverlay("Uploading offline log…");
             errorBox.classList.add("hidden");
-            statusText.textContent = "Processing offline log file...";
 
             const formData = new FormData();
             formData.append("file", offlineFile);
@@ -2909,41 +3101,26 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 loadedOfflineRawText = await offlineFile.text();
                 loadedOfflineSections = parseOfflineLogSections(loadedOfflineRawText);
 
-                const response = await fetch('/api/upload', {
+                const startResp = await fetch('/api/upload/start', {
                     method: 'POST',
                     body: formData
                 });
-
-                const data = await response.json();
-
-                if (!response.ok) {
+                const startData = await startResp.json();
+                if (!startResp.ok) {
                     spinner.classList.add("hidden");
                     statusText.textContent = "File Error";
                     errorBox.classList.remove("hidden");
-                    errorBox.textContent = data.detail || JSON.stringify(data, null, 2);
+                    errorBox.textContent = startData.detail || JSON.stringify(startData, null, 2);
                     return;
                 }
+                const jobId = startData.job_id || startData.scan_id;
+                if (!jobId) throw new Error("Missing job_id from /api/upload/start");
 
-                overlay.classList.add("hidden");
-                rawTreeData = data.tree;
-                
-                fullRootNode = d3.hierarchy(rawTreeData)
-                    .sum(d => d.value || 0)
-                    .sort(treemapHierarchySort);
-                rebuildLineageIndexes();
-                resetHierarchyTreeState();
-                
-                const usedSpaceNode = findNodeByName(fullRootNode, rawTreeData.children ? rawTreeData.children[0].name : "");
-                currentHierarchyNode = usedSpaceNode || fullRootNode;
-
-                activeChainId = null;
-                activeLineageId = null;
-                activeChainVDiskIds.clear();
-                activeMemberChainIds.clear();
-
-                clearSearch(); 
-                updateBreadcrumbs(currentHierarchyNode);
-                inspectNode(currentHierarchyNode);
+                const finalData = await watchJobEvents(jobId, {
+                    eventsPath: `/api/upload/events/${encodeURIComponent(jobId)}`,
+                    resultPath: `/api/upload/result/${encodeURIComponent(jobId)}`,
+                });
+                applyClientRenderProgress(finalData);
 
             } catch (err) {
                 spinner.classList.add("hidden");
@@ -2964,7 +3141,60 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             nodeTreeRowMap.clear();
         }
 
-        function applyScanTreeData(data) {
+        // Clear treemap, Storage Hierarchy, and Inspector before a new analysis run.
+        function clearAnalysisUI() {
+            rawTreeData = null;
+            fullRootNode = null;
+            currentHierarchyNode = null;
+            currentDrawnNodes = [];
+            lastHoveredNode = null;
+            selectedNodeSignature = null;
+            activeChainId = null;
+            activeLineageId = null;
+            activeChainVDiskIds.clear();
+            activeMemberChainIds.clear();
+            activeSearchQuery = "";
+            activeTimeFilter = null;
+            activeLegendFilter = null;
+            resetHierarchyTreeState();
+            if (typeof lineageNodeByVdiskId !== "undefined") lineageNodeByVdiskId.clear();
+            if (typeof lineageParentByChild !== "undefined") lineageParentByChild.clear();
+            if (typeof lineageChildrenByParent !== "undefined") lineageChildrenByParent.clear();
+            if (typeof chainTreeVDiskIdsByChainId !== "undefined") chainTreeVDiskIdsByChainId.clear();
+            if (typeof vdiskIdsByLineageId !== "undefined") vdiskIdsByLineageId.clear();
+            if (typeof chainParentById !== "undefined") chainParentById.clear();
+            if (typeof chainChildrenById !== "undefined") chainChildrenById.clear();
+            if (typeof chainStatsById !== "undefined") chainStatsById = null;
+
+            const treemap = document.getElementById("treemap");
+            if (treemap) treemap.innerHTML = "";
+
+            const treeInner = document.getElementById("hierarchy-tree-inner");
+            if (treeInner) {
+                treeInner.innerHTML = "";
+                treeInner.style.height = "0px";
+            }
+            const treeContainer = document.getElementById("hierarchy-tree-container");
+            if (treeContainer) treeContainer.scrollTop = 0;
+
+            const inspector = document.getElementById("inspector");
+            if (inspector) {
+                inspector.classList.remove("inspector-owner-fill");
+                inspector.innerHTML = `<p class="text-slate-500 text-center">Analyzing… results will appear here.</p>`;
+            }
+
+            const trail = document.getElementById("breadcrumb-trail");
+            if (trail) trail.innerHTML = "";
+            const keyword = document.getElementById("breadcrumb-keyword");
+            if (keyword) {
+                keyword.textContent = "";
+                keyword.classList.add("hidden");
+            }
+            hideFloatingTooltip();
+            if (typeof updateLegendDropdownStyles === "function") updateLegendDropdownStyles();
+        }
+
+        function applyScanTreeData(data, options = {}) {
             rawTreeData = data.tree;
 
             fullRootNode = d3.hierarchy(rawTreeData)
@@ -2984,13 +3214,72 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             clearSearch();
             updateBreadcrumbs(currentHierarchyNode);
             inspectNode(currentHierarchyNode);
+            if (!options.deferHideOverlay) hideStatusOverlay();
+        }
+
+        function watchJobEvents(jobId, { eventsPath, resultPath } = {}) {
+            return new Promise((resolve, reject) => {
+                let finished = false;
+                const es = new EventSource(eventsPath);
+
+                const finalizeWithResult = async () => {
+                    if (finished) return;
+                    finished = true;
+                    es.close();
+                    try {
+                        const resultResp = await fetch(resultPath);
+                        const resultData = await resultResp.json();
+                        if (!resultResp.ok) {
+                            reject(new Error(resultData.detail || JSON.stringify(resultData, null, 2)));
+                            return;
+                        }
+                        resolve(resultData);
+                    } catch (err) {
+                        reject(err);
+                    }
+                };
+
+                const onProgressPayload = (payload) => {
+                    updateStatusProgress({
+                        percent: payload.percent,
+                        message: payload.message || "",
+                        step: payload.step || "",
+                        elapsed_ms: payload.elapsed_ms,
+                        phase: payload.phase || "",
+                    });
+                };
+
+                es.addEventListener("step", (evt) => {
+                    try { onProgressPayload(JSON.parse(evt.data || "{}")); } catch (_) {}
+                });
+                es.addEventListener("status", (evt) => {
+                    try { onProgressPayload(JSON.parse(evt.data || "{}")); } catch (_) {}
+                });
+                es.addEventListener("done", () => {
+                    finalizeWithResult();
+                });
+                es.addEventListener("error", (evt) => {
+                    try {
+                        const payload = JSON.parse(evt.data || "{}");
+                        reject(new Error(payload.message || "Job failed"));
+                    } catch (_) {
+                        reject(new Error("Job failed"));
+                    }
+                    es.close();
+                });
+                es.onerror = () => {
+                    if (!finished) {
+                        reject(new Error("Progress stream disconnected"));
+                        es.close();
+                    }
+                };
+            });
         }
 
         async function scanCVM(event) {
             event.preventDefault();
             
             const btn = document.getElementById("scan-btn");
-            const overlay = document.getElementById("status-overlay");
             const spinner = document.getElementById("spinner");
             const statusText = document.getElementById("status-text");
             const errorBox = document.getElementById("error-box");
@@ -2999,10 +3288,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             localStorage.setItem("vdisk_sniffer_ip", cvmIp);
 
             btn.disabled = true;
-            overlay.classList.remove("hidden");
-            spinner.classList.remove("hidden");
+            clearAnalysisUI();
+            showStatusOverlay("Connecting to CVM and querying Storage Pool & Curator stats...");
             errorBox.classList.add("hidden");
-            statusText.textContent = "Connecting to CVM and querying Storage Pool & Curator stats...";
 
             const payload = {
                 cvm_ip: cvmIp,
@@ -3029,64 +3317,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     throw new Error("Missing scan_id from /api/scan/start");
                 }
 
-                const finalData = await new Promise((resolve, reject) => {
-                    let finished = false;
-                    const es = new EventSource(`/api/scan/events/${encodeURIComponent(scanId)}`);
-
-                    const finalizeWithResult = async () => {
-                        if (finished) return;
-                        finished = true;
-                        es.close();
-                        try {
-                            const resultResp = await fetch(`/api/scan/result/${encodeURIComponent(scanId)}`);
-                            const resultData = await resultResp.json();
-                            if (!resultResp.ok) {
-                                reject(new Error(resultData.detail || JSON.stringify(resultData, null, 2)));
-                                return;
-                            }
-                            resolve(resultData);
-                        } catch (err) {
-                            reject(err);
-                        }
-                    };
-
-                    es.addEventListener("step", (evt) => {
-                        try {
-                            const payload = JSON.parse(evt.data || "{}");
-                            const msg = payload.message || "";
-                            if (msg) statusText.textContent = msg;
-                        } catch (_) {}
-                    });
-                    es.addEventListener("status", (evt) => {
-                        try {
-                            const payload = JSON.parse(evt.data || "{}");
-                            const msg = payload.message || "";
-                            if (msg) statusText.textContent = msg;
-                        } catch (_) {}
-                    });
-                    es.addEventListener("done", () => {
-                        finalizeWithResult();
-                    });
-                    es.addEventListener("error", (evt) => {
-                        try {
-                            const payload = JSON.parse(evt.data || "{}");
-                            reject(new Error(payload.message || "Live scan failed"));
-                        } catch (_) {
-                            reject(new Error("Live scan failed"));
-                        }
-                        es.close();
-                    });
-                    es.onerror = () => {
-                        if (!finished) {
-                            reject(new Error("Live progress stream disconnected"));
-                            es.close();
-                        }
-                    };
+                const finalData = await watchJobEvents(scanId, {
+                    eventsPath: `/api/scan/events/${encodeURIComponent(scanId)}`,
+                    resultPath: `/api/scan/result/${encodeURIComponent(scanId)}`,
                 });
-
-                statusText.textContent = "Rendering scan results...";
-                overlay.classList.add("hidden");
-                applyScanTreeData(finalData);
+                applyClientRenderProgress(finalData);
 
             } catch (err) {
                 spinner.classList.add("hidden");
@@ -3129,6 +3364,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         function isTrailingStorageGroup(name) {
             const label = String(name || "");
             return label === "Shared Storage"
+                || label === "Snapshots / Files"
                 || label === "Shared Snapshots"
                 || label === "Unmapped Chains"
                 || label === "Partial Extents"
@@ -3236,7 +3472,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (d3Node.data.is_shared_storage_group || d3Node.data.name === "Shared Storage") return "📁";
             if (d3Node.data.is_shared_clone_block || d3Node.data.is_family_shared_clone_block || d3Node.data.name === "Shared Clones") return "⧉";
             if (d3Node.data.is_shared_parent_vdisk) return "⧉";
-            if (d3Node.data.is_shared_snapshots_block || d3Node.data.is_shared_snapshots_group || d3Node.data.name === "Shared Snapshots") return "⧉";
+            if (d3Node.data.is_shared_snapshots_block || d3Node.data.is_shared_snapshots_group || d3Node.data.name === "Snapshots / Files" || d3Node.data.name === "Shared Snapshots") return "⧉";
             if (d3Node.data.is_mapped_exclusive_block || d3Node.data.is_exclusive_storage_group || d3Node.data.name === "Exclusive Storage") return "▣";
             if (d3Node.data.is_chain_exclusive_node) return "⛓";
             if (d3Node.data.is_non_exclusive_usage_block || d3Node.data.name === "Non-exclusive Usage") return "◇";
@@ -3247,6 +3483,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (d3Node.data.is_snapshot_vdisks_group || d3Node.data.name === "Snapshot vDisks") return "⏱";
             if (d3Node.data.is_recycle_bin_group || d3Node.data.name === "Recycle Bin") return "🗑️";
             if (d3Node.data.name.includes("to_remove") || d3Node.data.is_to_remove) return "🗑️";
+            if (d3Node.data.is_partial_extents_block || d3Node.data.name === "Partial Extents") return "▣";
+            if (d3Node.data.is_total_garbage_block || d3Node.data.name === "Total Garbage w/o PEG") return "▣";
             if (d3Node.data.name === "Snapshots") return "📁";
             if (d3Node.data.name.includes("Other VDisks")) return "⛃";
             if (d3Node.data.is_chain_hierarchy_node) return "⛓️";
@@ -3282,12 +3520,24 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (!d3Node) return out;
             if (isFiltering && !d3Node.isEffectiveSearchMatch) return out;
 
+            // Drop folder wrappers for Partial Extents / Total Garbage — keep the entity row only.
+            const wrapData = d3Node.data || {};
+            const wrapKids = getVisibleChildNodes(d3Node, isFiltering);
+            if (
+                wrapKids.length === 1
+                && (wrapData.name === "Partial Extents" || wrapData.name === "Total Garbage w/o PEG")
+                && !wrapData.is_partial_extents_block
+                && !wrapData.is_total_garbage_block
+            ) {
+                return flattenVisibleTree(wrapKids[0], expandedKeys, isFiltering, depth, out);
+            }
+
             const expandKey = hierarchyExpandKey(d3Node);
             d3Node.treeExpandKey = expandKey;
             d3Node.treeRowId = expandKey;
             nodeTreeRowMap.set(d3Node.data.name, d3Node);
 
-            const children = getVisibleChildNodes(d3Node, isFiltering);
+            const children = wrapKids;
             const hasChildren = children.length > 0;
             const forceExpanded = isFiltering && (d3Node.hasMatchingDescendant || d3Node.isSearchMatch);
             const isExpanded = hasChildren && (forceExpanded || expandedKeys.has(expandKey));
@@ -3325,6 +3575,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 inner.id = "hierarchy-tree-inner";
                 container.appendChild(inner);
                 container.onscroll = () => paintVirtualTree();
+                // Clear treemap hover border when leaving the hierarchy panel.
+                container.onmouseleave = () => setHierarchyTreemapHover(null);
             }
             return inner;
         }
@@ -3493,6 +3745,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     toggleTreeExpandKey(row.expandKey);
                 };
             }
+
+            el.onmouseenter = () => setHierarchyTreemapHover(d3Node);
 
             el.onclick = (e) => {
                 e.stopPropagation();
@@ -3853,6 +4107,41 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return found;
         }
 
+        // Map a Storage Hierarchy row to the currently drawn treemap tile (needs x0/y0/x1/y1).
+        function findDrawnNodeForHierarchyHover(d3Node) {
+            if (!d3Node || !d3Node.data || !currentDrawnNodes.length) return null;
+            const data = d3Node.data;
+
+            for (let i = currentDrawnNodes.length - 1; i >= 0; i--) {
+                const n = currentDrawnNodes[i];
+                if (!n || !n.data) continue;
+                if (n.data === data || dataMatchesDiskNode(n.data, data)) return n;
+            }
+
+            // Folders / groups: match by name (+ container when present).
+            if (data.name) {
+                for (let i = currentDrawnNodes.length - 1; i >= 0; i--) {
+                    const n = currentDrawnNodes[i];
+                    if (!n || !n.data || n.data.name !== data.name) continue;
+                    if (data.container_id !== undefined && data.container_id !== null
+                        && n.data.container_id !== undefined && n.data.container_id !== null
+                        && String(data.container_id) !== String(n.data.container_id)) {
+                        continue;
+                    }
+                    return n;
+                }
+            }
+            return null;
+        }
+
+        function setHierarchyTreemapHover(d3Node) {
+            const drawn = d3Node ? findDrawnNodeForHierarchyHover(d3Node) : null;
+            if (drawn === lastHoveredNode) return;
+            lastHoveredNode = drawn;
+            hideFloatingTooltip();
+            drawCanvasState();
+        }
+
         function restoreDiskTreemapFocus() {
             if (!fullRootNode) return;
             const usedName = fullRootNode.data.children && fullRootNode.data.children[0]
@@ -3877,6 +4166,28 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return x >= node.x0 && x <= node.x1 && y >= node.y0 && y <= titleBottom;
         }
 
+        // Prefer the titled parent when the pointer is in its title band so chain
+        // Exclusive / Shared Snapshots tooltips are intentional (not gap hits).
+        function resolveTreemapHoverTarget(x, y) {
+            const hit = hitTestTreemap(x, y);
+            if (!hit) return null;
+            if (isTreemapTitleHit(hit, x, y)) return hit;
+            const parent = hit.parent;
+            if (parent && isTreemapTitleHit(parent, x, y)) return parent;
+            return hit;
+        }
+
+        function isTreemapTooltipEntity(data) {
+            if (!data) return false;
+            return !!(data.vdisk_id
+                || data.is_family_shared_clone_block || data.is_shared_clone_block || data.is_shared_parent_vdisk
+                || data.is_shared_snapshots_block
+                || data.is_mapped_exclusive_block || data.is_exclusive_storage_group || data.is_chain_exclusive_node
+                || data.is_base_share_block || data.is_non_exclusive_usage_block
+                || data.is_unmapped_chain || data.is_chain_usage_block
+                || data.is_partial_extents_block || data.is_total_garbage_block || data.is_explicit_reserve_block);
+        }
+
         function onCanvasMouseMove(event) {
             const canvas = document.getElementById("treemap-canvas");
             if (!canvas) return;
@@ -3884,20 +4195,24 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             
             const x = event.clientX - rect.left;
             const y = event.clientY - rect.top;
-            const found = hitTestTreemap(x, y);
+            const found = resolveTreemapHoverTarget(x, y);
 
-            if (found) {
-                const canZoom = found.children && found.children.length > 0 && found.depth > 0
-                    && (isTreemapTitleHit(found, x, y) || !isSelectableTreemapEntity(found.data));
-                canvas.style.cursor = canZoom ? "zoom-in" : "pointer";
-            } else canvas.style.cursor = "default";
+            // No magnifying / cursor change on title or entity hover.
+            canvas.style.cursor = "default";
 
-            if (found && (found.data.vdisk_id || found.data.is_family_shared_clone_block || found.data.is_shared_clone_block || found.data.is_shared_parent_vdisk || found.data.is_shared_snapshots_block || found.data.is_mapped_exclusive_block || found.data.is_exclusive_storage_group || found.data.is_chain_exclusive_node || found.data.is_base_share_block || found.data.is_non_exclusive_usage_block || found.data.is_unmapped_chain || found.data.is_chain_usage_block || found.data.is_partial_extents_block || found.data.is_total_garbage_block || found.data.is_explicit_reserve_block)) {
+            const titleHit = !!(found && isTreemapTitleHit(found, x, y));
+            // Highlight border for title blocks and selectable entities (same white stroke).
+            const shouldHighlight = !!(found && (titleHit || isTreemapTooltipEntity(found.data)));
+
+            if (shouldHighlight) {
                 if (found !== lastHoveredNode) {
                     lastHoveredNode = found;
-                    drawCanvasState(); 
-                    showFloatingTooltip(event, found);
-                } else moveFloatingTooltip(event);
+                    drawCanvasState();
+                    if (isTreemapTooltipEntity(found.data)) showFloatingTooltip(event, found);
+                    else hideFloatingTooltip();
+                } else if (isTreemapTooltipEntity(found.data)) {
+                    moveFloatingTooltip(event);
+                }
             } else {
                 if (lastHoveredNode !== null) {
                     lastHoveredNode = null;
@@ -3921,27 +4236,40 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const rect = canvas.getBoundingClientRect();
             const x = event.clientX - rect.left;
             const y = event.clientY - rect.top;
-            const found = hitTestTreemap(x, y);
+            const found = resolveTreemapHoverTarget(x, y);
+
+            if (!found) return;
+            hideFloatingTooltip();
+
+            // Single click always opens inspector properties.
+            const diskNode = findDiskNodeByData(found.data);
+            const targetNode = diskNode || found;
+            inspectNode(targetNode);
+            if (diskNode) {
+                syncTreeHighlight(diskNode);
+            }
+        }
+
+        function onCanvasDblClick(event) {
+            const canvas = document.getElementById("treemap-canvas");
+            if (!canvas) return;
+            const rect = canvas.getBoundingClientRect();
+            const x = event.clientX - rect.left;
+            const y = event.clientY - rect.top;
+            const found = resolveTreemapHoverTarget(x, y);
 
             if (!found) return;
             hideFloatingTooltip();
 
             const diskNode = findDiskNodeByData(found.data);
             const hasChildren = !!(found.children && found.children.length > 0);
-            const isFolderGroup = hasChildren && found.depth > 0 && !isSelectableTreemapEntity(found.data);
+            if (!hasChildren || found.depth <= 0) return;
+
+            const isFolderGroup = !isSelectableTreemapEntity(found.data);
             const titleHit = isTreemapTitleHit(found, x, y);
-
-            // Parent/group tiles zoom (title or body). Selectable entities inspect + locate.
-            if ((titleHit && hasChildren && found.depth > 0) || isFolderGroup) {
-                if (diskNode) zoomToNode(diskNode, null, true, false);
-                return;
-            }
-
-            const targetNode = diskNode || found;
-            inspectNode(targetNode);
-            if (diskNode) {
-                syncTreeHighlight(diskNode);
-            }
+            // Double-click title or folder/group body zooms in.
+            if (!(titleHit || isFolderGroup)) return;
+            if (diskNode) zoomToNode(diskNode, null, true, false);
         }
 
         function renderSpaceSnifferView(node) {
@@ -3964,6 +4292,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 canvas.addEventListener("mousemove", onCanvasMouseMove);
                 canvas.addEventListener("mouseout", onCanvasMouseOut);
                 canvas.addEventListener("click", onCanvasClick);
+                canvas.addEventListener("dblclick", onCanvasDblClick);
                 container.appendChild(canvas);
             }
 
@@ -4012,10 +4341,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function getTreemapLayoutMetrics() {
             const textScale = Math.max(0.7, Math.min(1.6, (themeTextStyle.scale || 100) / 100));
-            const innerGutter = 2;
+            // Flush siblings: no mouse-passable gaps between nested vdisk tiles.
+            const innerGutter = 0;
             const titleBarHeight = Math.max(18, Math.round(22 * textScale));
-            // Child blocks start below the title band, with one default gutter under the title.
-            const titleGutter = titleBarHeight + innerGutter;
+            // Child blocks start flush under the title band (title hover owns that strip).
+            const titleGutter = titleBarHeight;
             return { textScale, innerGutter, titleBarHeight, titleGutter };
         }
 
@@ -4109,8 +4439,15 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
                 ctx.save();
                 ctx.fillStyle = getEntityColor(d.data);
+
+                // Title blocks (parent folders with a header bar) stay full opacity when an entity is clicked.
+                const drawsTitleBar = !!(d.children && d.children.length
+                    && !d.data.is_shared_clone_block && !d.data.is_family_shared_clone_block
+                    && !d.data.is_partial_extents_block && !d.data.is_total_garbage_block
+                    && d.data.name !== "Partial Extents" && d.data.name !== "Total Garbage w/o PEG");
                 
-                if (isFilteredOut) ctx.globalAlpha = 0.45;
+                if (isFilteredOut) ctx.globalAlpha = 0.225;
+                else if (drawsTitleBar) ctx.globalAlpha = 1;
                 else if (isPrimarySelected) ctx.globalAlpha = 1;
                 else if (isHighlight) ctx.globalAlpha = 0.88;
                 else if (containsChainVDisk) ctx.globalAlpha = 0.72;
@@ -4143,54 +4480,76 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     ctx.strokeRect(d.x0 + 0.5, d.y0 + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
                 }
 
-                if (w > 35 && h > 18) {
+                // Draw labels even on smaller tiles; progressive disclosure handles overflow.
+                if (w > 10 && h > 10) {
                     ctx.beginPath();
                     ctx.rect(d.x0, d.y0, w, h);
                     ctx.clip();
                     
                     let textY = d.y0 + 13;
-                    if (d.children && !d.data.is_shared_clone_block && !d.data.is_family_shared_clone_block) {
-                        if (themeTextStyle.headerBar) {
+                    // Partial Extents / Total Garbage: leaf tiles only (no title bar).
+                    const skipTitleBar = !!(d.data.is_partial_extents_block || d.data.is_total_garbage_block
+                        || d.data.name === "Partial Extents" || d.data.name === "Total Garbage w/o PEG");
+                    if (d.children && !skipTitleBar && !d.data.is_shared_clone_block && !d.data.is_family_shared_clone_block) {
+                        // Always keep the dark title band so parents stay visually consistent when narrow.
+                        const barH = Math.min(titleBarHeight, Math.max(12, h));
+                        if (themeTextStyle.headerBar !== false) {
                             ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-                            ctx.fillRect(d.x0, d.y0, w, titleBarHeight);
+                            ctx.fillRect(d.x0, d.y0, w, barH);
                         }
-                        ctx.font = `bold ${Math.round(11 * textScale)}px sans-serif`;
-                        let label = isChainBlockTitleNode(d.data) ? shortUuidLabel(d.data.name) : d.data.name;
-                        if (containsChainVDisk) label = "⧉ " + label;
-                        // OneClickKB-style: bold label directly on colored tile.
-                        drawTreemapLabel(ctx, `${label} (${formatBytes(getRealNodeSum(d))})`, d.x0 + 4, d.y0 + Math.round(titleBarHeight * 0.64), { fill: labelFill });
+                        if (w >= 28 && barH >= 12) {
+                            const titleFont = Math.max(8, Math.min(Math.round(11 * textScale), Math.floor(barH * 0.62)));
+                            ctx.font = `bold ${titleFont}px sans-serif`;
+                            ctx.textAlign = "start";
+                            ctx.textBaseline = "middle";
+                            const label = isChainBlockTitleNode(d.data) ? shortUuidLabel(d.data.name) : d.data.name;
+                            const titleText = resolveTreemapTitleText(ctx, label, getRealNodeSum(d), Math.max(0, w - 8));
+                            if (titleText) {
+                                drawTreemapLabel(ctx, titleText, d.x0 + 4, d.y0 + barH * 0.55, { fill: labelFill });
+                            }
+                        }
+                        ctx.textAlign = "start";
+                        ctx.textBaseline = "alphabetic";
                     } else {
-                        if (isExactChainLeaf) {
-                            ctx.fillStyle = "#f59e0b";
-                            ctx.fillRect(d.x0 + 4, textY - 9, 16, 12);
-                            ctx.fillStyle = "#0f172a";
-                            ctx.font = "bold 9px sans-serif";
-                            ctx.fillText(`⧉`, d.x0 + 7, textY);
-                            textY += 14;
-                        }
-                        // Center usage inside the leaf: number on first line, unit on second.
-                        // Chain Fam / family shared clone: usage only (no title, no PEG).
-                        const usageParts = formatBytesParts(getRealNodeSum(d));
-                        const usageValue = usageParts.value;
-                        const usageUnit = usageParts.unit;
+                        // Leaf / shared-clone tile: progressive size label; member count stays top-left.
                         const usageCenterX = d.x0 + (w / 2);
                         const usageCenterY = d.y0 + (h / 2);
-                        const longestLine = Math.max(usageValue.length, usageUnit.length);
-                        const maxFontByHeight = Math.floor(h * 0.22);
-                        const maxFontByWidth = Math.floor(w / Math.max(longestLine * 0.65, 1));
-                        const usageFontPx = Math.min(Math.round(11 * textScale), maxFontByHeight, maxFontByWidth);
-                        // Hide value when block is too small to avoid overlap clutter.
-                        if (w >= 38 && h >= 28 && usageFontPx >= 7) {
-                            ctx.font = `bold ${usageFontPx}px monospace`;
+                        const isFamilySharedTile = !!(d.data.is_family_shared_clone_block || d.data.is_shared_parent_vdisk);
+                        const memberChainCount = isFamilySharedTile && Array.isArray(d.data.member_chain_ids)
+                            ? d.data.member_chain_ids.length
+                            : 0;
+                        const usageFill = d.data.is_free ? "#86efac" : d.data.is_to_remove ? "#fda4af" : labelFill;
+                        const canShowMemberCount = isFamilySharedTile && memberChainCount > 0
+                            && w >= 14 && h >= 12;
+
+                        if (canShowMemberCount) {
+                            const countFont = Math.max(7, Math.min(
+                                Math.round(10 * textScale),
+                                Math.floor(h * 0.35),
+                                Math.floor(w * 0.35)
+                            ));
+                            ctx.font = `bold ${countFont}px monospace`;
+                            ctx.textAlign = "start";
+                            ctx.textBaseline = "top";
+                            drawTreemapLabel(ctx, String(memberChainCount), d.x0 + 3, d.y0 + 2, { fill: usageFill });
+                        }
+
+                        const leafUsage = resolveTreemapLeafUsage(ctx, getRealNodeSum(d), w, h, textScale);
+                        if (leafUsage.mode === "two-line") {
+                            ctx.font = `bold ${leafUsage.fontPx}px monospace`;
                             ctx.textAlign = "center";
                             ctx.textBaseline = "middle";
-                            const usageFill = d.data.is_free ? "#86efac" : d.data.is_to_remove ? "#fda4af" : labelFill;
-                            const lineGap = usageFontPx * 1.15;
-                            drawTreemapLabel(ctx, usageValue, usageCenterX, usageCenterY - lineGap / 2, { fill: usageFill });
-                            drawTreemapLabel(ctx, usageUnit, usageCenterX, usageCenterY + lineGap / 2, { fill: usageFill });
-                            ctx.textAlign = "start";
-                            ctx.textBaseline = "alphabetic";
+                            const lineGap = leafUsage.fontPx * 1.15;
+                            drawTreemapLabel(ctx, leafUsage.value, usageCenterX, usageCenterY - lineGap / 2, { fill: usageFill });
+                            drawTreemapLabel(ctx, leafUsage.unit, usageCenterX, usageCenterY + lineGap / 2, { fill: usageFill });
+                        } else if (leafUsage.mode === "compact") {
+                            ctx.font = `bold ${leafUsage.fontPx}px monospace`;
+                            ctx.textAlign = "center";
+                            ctx.textBaseline = "middle";
+                            drawTreemapLabel(ctx, leafUsage.text, usageCenterX, usageCenterY, { fill: usageFill });
                         }
+                        ctx.textAlign = "start";
+                        ctx.textBaseline = "alphabetic";
                         if (!d.data.is_shared_clone_block && !d.data.is_family_shared_clone_block
                             && w > 120 && h > 34
                             && (d.data.formatted_curator_physical || d.data.formatted_shared_storage_curator_estimated)) {
@@ -4203,34 +4562,6 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 ctx.restore();
             });
 
-            if (activeLegendFilter || hasActiveSearch()) {
-                currentDrawnNodes.forEach(d => {
-                    let shouldHighlight = false;
-                    
-                    if (activeLegendFilter && hasActiveSearch()) {
-                        shouldHighlight = nodeOrAncestorMatchesCategory(d, activeLegendFilter) && (d.isSearchMatch || d.isAncestorSearchMatch);
-                    } else if (activeLegendFilter) {
-                        shouldHighlight = nodeOrAncestorMatchesCategory(d, activeLegendFilter);
-                    } else if (hasActiveSearch()) {
-                        shouldHighlight = (d.isSearchMatch || d.isAncestorSearchMatch);
-                    }
-
-                    if (shouldHighlight) {
-                        const w = Math.max(0, d.x1 - d.x0);
-                        const h = Math.max(0, d.y1 - d.y0);
-                        ctx.save();
-                        ctx.shadowBlur = 0;
-                        ctx.shadowColor = "transparent";
-                        ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
-                        ctx.fillRect(d.x0, d.y0, w, h);
-                        ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
-                        ctx.lineWidth = 1.5;
-                        ctx.strokeRect(d.x0 + 0.5, d.y0 + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
-                        ctx.restore();
-                    }
-                });
-            }
-            
             if (lastHoveredNode) {
                 const d = lastHoveredNode;
                 const w = Math.max(0, d.x1 - d.x0);
@@ -4251,7 +4582,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const logicalSum = getLogicalNodeSum(d);
             const vdiskSizeSum = getVdiskSizeSum(d);
             const info = d.data;
-            const creationTime = formatUsecsToLocalTime(info.vdisk_creation_time_usecs);
+            const vdiskCreationTime = formatUsecsToLocalTime(info.vdisk_creation_time_usecs);
             const isVmGroup = info.name && String(info.name).startsWith("VM:");
             const isVgGroup = info.name && String(info.name).startsWith("VG:");
 
@@ -4276,7 +4607,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 html += `
                     <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || info.name || "n/a"}</span></div>
                     <div><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.lineage_id || "n/a"}</span></div>
-                    <div><span class="text-slate-400">Shared Snapshots:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
+                    <div><span class="text-slate-400">Snapshots / Files:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
                     <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
                         <div><span class="text-slate-400">Chain Usage:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.chain_usage_bytes || 0)}</span></div>
                         <div><span class="text-slate-400">Thick Sum:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.thick_sum_bytes || 0)}</span></div>
@@ -4289,14 +4620,17 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     </div>
                     <div class="text-[0.85em] text-slate-500 mt-1">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
                 `;
-            } else if (info.is_mapped_exclusive_block || info.is_exclusive_storage_group) {
+            } else if (info.is_mapped_exclusive_block || info.is_exclusive_storage_group || info.is_chain_exclusive_node) {
                 const terms = info.shared_formula_terms || {};
                 const stats = info.chain_stats || {};
-                const nestCount = Array.isArray(info.children) ? info.children.filter(ch => ch && ch.vdisk_id != null).length : 0;
+                const nestSrc = Array.isArray(info.children) ? info.children : [];
+                const nestCount = nestSrc.filter(ch => ch && ch.vdisk_id != null).length;
+                const hasFormula = !!(terms && (terms.counted_bytes != null || terms.chain_usage_bytes != null || terms.exclusive_sum != null));
                 html += `
-                    <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || "n/a"}</span></div>
+                    <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || info.name || "n/a"}</span></div>
                     <div><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.lineage_id || "n/a"}</span></div>
-                    <div><span class="text-slate-400">Exclusive Storage:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.real_bytes || 0)}</span></div>
+                    <div><span class="text-slate-400">Exclusive Storage:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.aggregate_exclusive_bytes || info.real_bytes || 0)}</span></div>
+                    ${hasFormula ? `
                     <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
                         <div><span class="text-slate-400">Chain Usage:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.chain_usage_bytes || 0)}</span></div>
                         <div><span class="text-slate-400">Thick Sum:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.thick_sum_bytes || 0)}</span></div>
@@ -4308,12 +4642,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
                     </div>
                     <div class="text-[0.85em] text-slate-500 mt-1">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
-                `;
-            } else if (info.is_chain_exclusive_node) {
-                html += `
-                    <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.chain_id || info.name || "n/a"}</span></div>
-                    <div><span class="text-slate-400">Lineage ID:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${info.lineage_id || "n/a"}</span></div>
-                    <div><span class="text-slate-400">Exclusive Storage:</span> <span class="text-amber-300 font-bold">${info.formatted_size || formatBytes(info.aggregate_exclusive_bytes || info.real_bytes || 0)}</span></div>
+                    ` : ""}
                 `;
             } else if (info.is_unmapped_chain || info.is_chain_usage_block) {
                 const terms = info.unmapped_formula_terms || info.shared_formula_terms || {};
@@ -4442,7 +4771,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         <div><span class="text-slate-400">Parent VDisk ID:</span> ${info.parent_vdisk_id || "n/a"}</div>
                         <div><span class="text-slate-400">VDisk Name:</span> ${info.vdisk_name || "n/a"}</div>
                         ${(info.inherited_usage_bytes !== undefined && info.inherited_usage_bytes !== null) ? `<div><span class="text-slate-400">Shared Storage:</span> ${formatBytes(Number(info.inherited_usage_bytes) || 0)}</div>` : ""}
-                        <div><span class="text-slate-400">Creation Time:</span> ${creationTime}</div>
+                        <div><span class="text-slate-400">VDisk Creation Time:</span> ${vdiskCreationTime}</div>
                     </div>
                 `;
 
@@ -4926,17 +5255,23 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 });
             }
 
-            // Lineage-only siblings: explicit empty parent map — treat non-root members as children of root.
+            let inMemberEdgeCount = 0;
+            payloadChildren.forEach(kids => { inMemberEdgeCount += kids.length; });
+
+            // Lineage-only / disconnected families: no usable in-member parent edges → flat under root.
             const lineageSiblingMode = !!(
-                hasPayloadMap
-                && memberSet
+                memberSet
                 && memberSet.size > 1
-                && Object.keys(payloadParent || {}).length === 0
+                && (
+                    !hasPayloadMap
+                    || Object.keys(payloadParent || {}).length === 0
+                    || inMemberEdgeCount === 0
+                )
             );
 
             const visited = new Set();
 
-            function childIdsFor(cid) {
+            function baseChildIdsFor(cid) {
                 if (lineageSiblingMode) {
                     if (cid !== rootId) return [];
                     return Array.from(memberSet).filter(id => id && id !== rootId).sort((a, b) => a.localeCompare(b));
@@ -4955,6 +5290,42 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     if (memberSet && !memberSet.has(id)) return false;
                     return true;
                 });
+            }
+
+            // Parent-chain links often form a forest inside a lineage family. Attach every
+            // component not reachable from the display root so all member chains render.
+            let extraRootsUnderRoot = [];
+            if (!lineageSiblingMode && memberSet && memberSet.size > 1) {
+                const reachable = new Set();
+                const stack = [rootId];
+                while (stack.length) {
+                    const cur = stack.pop();
+                    if (!cur || reachable.has(cur)) continue;
+                    reachable.add(cur);
+                    baseChildIdsFor(cur).forEach(kid => stack.push(kid));
+                }
+                const unreachable = Array.from(memberSet).filter(id => id && id !== rootId && !reachable.has(id));
+                const unreachableSet = new Set(unreachable);
+                extraRootsUnderRoot = unreachable
+                    .filter(id => {
+                        const parent = payloadParent ? payloadParent[id] : "";
+                        // Keep component roots only; their descendants render via parent links.
+                        return !(parent && unreachableSet.has(parent));
+                    })
+                    .sort((a, b) => a.localeCompare(b));
+            }
+
+            function childIdsFor(cid) {
+                const kids = baseChildIdsFor(cid);
+                if (cid !== rootId || !extraRootsUnderRoot.length) return kids;
+                const seen = new Set(kids);
+                const merged = kids.slice();
+                extraRootsUnderRoot.forEach(id => {
+                    if (!id || seen.has(id)) return;
+                    seen.add(id);
+                    merged.push(id);
+                });
+                return merged;
             }
 
             function chainRowLabel(cid, isRoot) {
@@ -5178,8 +5549,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 info.is_to_remove ? 'Pending Deletion VDisk' :
                 info.is_family_shared_clone_block ? 'Family Shared Clone' :
                 info.is_shared_clone_block ? 'Shared Clone / Snapshot Block' :
-                info.is_shared_snapshots_block ? 'Shared Snapshots Block' :
-                info.is_shared_snapshots_group ? 'Shared Snapshots' :
+                info.is_shared_snapshots_block ? 'Snapshots / Files Block' :
+                info.is_shared_snapshots_group ? 'Snapshots / Files' :
                 info.is_mapped_exclusive_block || info.is_exclusive_storage_group ? 'Exclusive Storage' :
                 info.is_chain_exclusive_node ? 'Chain Exclusive Node' :
                 info.is_base_share_block ? 'Base Share Block' :
@@ -5226,7 +5597,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     && info.name !== "Base Share"
                     && info.name !== "Shared Clones";
 
-                if (info.name === "Shared Clones" || info.name === "Shared Storage" || info.name === "Shared Snapshots") {
+                if (info.name === "Shared Clones" || info.name === "Shared Storage" || info.name === "Snapshots / Files" || info.name === "Shared Snapshots") {
                     fieldsHtml += `<div><span class="text-slate-400">Total Chain IDs:</span> <span class="font-mono text-slate-200 font-bold">${totalChainIds}</span></div>`;
                 } else if (info.name === "Base Share") {
                     const snapCount = d.leaves().filter(leaf => leaf.data.is_base_share_block).length;
@@ -5247,31 +5618,45 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     }
                 }
 
-                if (isVmGroupNode) {
-                    const vmRows = d.leaves()
+                if (isVmGroupNode || isVgGroupNode) {
+                    const ownerLabel = isVmGroupNode ? "VM" : "VG";
+                    const borderClass = isVmGroupNode ? "border-sky-500/30" : "border-violet-500/30";
+                    const titleClass = isVmGroupNode ? "text-sky-300" : "text-violet-300";
+                    const barClass = isVmGroupNode ? "bg-sky-500" : "bg-violet-500";
+                    const ownerRows = d.leaves()
                         .filter(leaf => leaf.data && leaf.data.vdisk_id !== undefined && leaf.data.vdisk_id !== null)
-                        .map(leaf => ({
-                            id: String(leaf.data.vdisk_id),
-                            provisionBytes: Number(leaf.data.vdisk_size || 0),
-                        }))
-                        .sort((a, b) => b.provisionBytes - a.provisionBytes);
-                    const vmMaxProvision = vmRows.length ? Math.max(...vmRows.map(r => r.provisionBytes)) : 0;
-                    const vmTotalProvision = vmRows.reduce((acc, r) => acc + r.provisionBytes, 0);
+                        .map(leaf => {
+                            const exclusiveBytes = Number(
+                                leaf.data.real_bytes != null ? leaf.data.real_bytes : getRealNodeSum(leaf)
+                            );
+                            return {
+                                id: String(leaf.data.vdisk_id),
+                                exclusiveBytes: Number.isFinite(exclusiveBytes) ? exclusiveBytes : 0,
+                            };
+                        })
+                        .sort((a, b) => {
+                            const ai = Number(a.id);
+                            const bi = Number(b.id);
+                            if (Number.isFinite(ai) && Number.isFinite(bi)) return ai - bi;
+                            return a.id.localeCompare(b.id);
+                        });
+                    const maxExclusive = ownerRows.length ? Math.max(...ownerRows.map(r => r.exclusiveBytes)) : 0;
+                    const totalExclusive = ownerRows.reduce((acc, r) => acc + r.exclusiveBytes, 0);
                     fieldsHtml += `
-                        <div class="mt-2 p-2 bg-slate-950/70 border border-sky-500/30 rounded-lg space-y-1.5">
-                            <div class="text-[11px] font-bold text-sky-300 border-b border-slate-800 pb-1">VM VDisk Provisioned Sizes</div>
-                            <div class="text-[10px] text-slate-400">Ordered by size (desc), total: <span class="font-mono text-emerald-300">${formatBytes(vmTotalProvision)}</span></div>
-                            <div class="max-h-44 overflow-y-auto pr-1 space-y-1.5">
-                                ${vmRows.map((row, idx) => {
-                                    const pct = vmMaxProvision > 0 ? Math.max(2, Math.round((row.provisionBytes / vmMaxProvision) * 100)) : 2;
+                        <div class="inspector-vdisk-list-card mt-2 p-2 bg-slate-950/70 border ${borderClass} rounded-lg space-y-1.5">
+                            <div class="text-[11px] font-bold ${titleClass} border-b border-slate-800 pb-1 flex-shrink-0">${ownerLabel} VDisk Exclusive Sizes</div>
+                            <div class="text-[10px] text-slate-400 flex-shrink-0">Ordered by vdisk id (asc), total: <span class="font-mono text-emerald-300">${formatBytes(totalExclusive)}</span></div>
+                            <div class="inspector-vdisk-list-body pr-1 space-y-1.5 custom-scrollbar">
+                                ${ownerRows.map((row, idx) => {
+                                    const pct = maxExclusive > 0 ? Math.max(2, Math.round((row.exclusiveBytes / maxExclusive) * 100)) : 2;
                                     return `
                                         <div class="text-[10px]">
                                             <div class="flex justify-between items-center mb-0.5">
                                                 <span class="font-mono text-slate-200">${idx + 1}. ${row.id}</span>
-                                                <span class="font-mono text-amber-300">${formatBytes(row.provisionBytes)}</span>
+                                                <span class="font-mono text-amber-300">${formatBytes(row.exclusiveBytes)}</span>
                                             </div>
                                             <div class="h-2 bg-slate-800 rounded">
-                                                <div class="h-2 bg-sky-500 rounded" style="width:${pct}%"></div>
+                                                <div class="h-2 ${barClass} rounded" style="width:${pct}%"></div>
                                             </div>
                                         </div>
                                     `;
@@ -5466,7 +5851,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 const snapRoot = String(info.root_chain_id || info.chain_id || info.name || "").trim();
                 fieldsHtml += `
                     <div class="mt-2 p-2.5 bg-slate-950/70 border border-slate-500/40 rounded-lg space-y-1.5 font-sans inspector-card overflow-hidden">
-                        <div class="text-xs font-bold text-slate-300 border-b border-slate-800 pb-1">Shared Snapshots</div>
+                        <div class="text-xs font-bold text-slate-300 border-b border-slate-800 pb-1">Snapshots / Files</div>
                         ${inspectorKvRow("Chain ID:", inspectorEllipsisValue(info.chain_id || info.name, "text-emerald-300 text-[10px]"))}
                         ${inspectorKvRow("Lineage ID:", inspectorEllipsisValue(info.lineage_id, "text-slate-200 text-[10px]"))}
                         ${inspectorKvRow("Counted:", `<span class="font-mono text-amber-300 font-bold text-xs">${formatBytes(terms.counted_bytes || info.real_bytes || 0)}</span>`)}
@@ -5584,7 +5969,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     <div><span class="text-slate-400">Has Complete Data:</span> <span class="font-mono text-slate-200">${valOrNa(info.has_complete_data)}</span></div>
                     <div><span class="text-slate-400">NFS File Name:</span> <span class="font-mono text-slate-200 break-all">${valOrNa(info.nfs_file_name)}</span></div>
                     <div><span class="text-slate-400">Chain ID:</span> <span class="font-mono text-slate-300 text-[10px] break-all">${escapeHtml(valOrNa(info.chain_id))}</span></div>
-                    <div><span class="text-slate-400">Creation Time:</span> <span class="font-mono text-slate-200">${formatUsecsToLocalTime(info.creation_time_usecs || info.vdisk_creation_time_usecs)}</span></div>
+                    <div><span class="text-slate-400">VDisk Creation Time:</span> <span class="font-mono text-slate-200">${formatUsecsToLocalTime(info.vdisk_creation_time_usecs)}</span></div>
                     ${(() => {
                         const origin = formatOriginatingClusterLabel(info);
                         const scopeClass = origin.scope === "local" ? "text-emerald-300" : "text-amber-300";
@@ -5806,11 +6191,16 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             }
 
             const advancedAt = fieldsHtml.indexOf('<details id="inspector-advanced"');
+            const fillInspectorList = !!(info && info.name && (
+                String(info.name).startsWith("VM:") || String(info.name).startsWith("VG:")
+            ));
+            const summaryClass = fillInspectorList ? ` id="inspector-summary" class="inspector-fill"` : ` id="inspector-summary"`;
             if (advancedAt >= 0) {
-                fieldsHtml = `<div id="inspector-summary">${fieldsHtml.slice(0, advancedAt)}</div>${fieldsHtml.slice(advancedAt)}`;
+                fieldsHtml = `<div${summaryClass}>${fieldsHtml.slice(0, advancedAt)}</div>${fieldsHtml.slice(advancedAt)}`;
             } else {
-                fieldsHtml = `<div id="inspector-summary">${fieldsHtml}</div>`;
+                fieldsHtml = `<div${summaryClass}>${fieldsHtml}</div>`;
             }
+            inspector.classList.toggle("inspector-owner-fill", fillInspectorList);
             inspector.innerHTML = fieldsHtml;
             bindInspectorCopy();
         }
