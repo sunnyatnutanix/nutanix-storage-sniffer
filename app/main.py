@@ -160,6 +160,9 @@ class ScanRequest(BaseModel):
     cvm_ip: str
     username: str = "nutanix"
     password: str
+    # Abort live collection when vdisk_config_printer yields more than this many
+    # unique vdisks. Default 200_000; 0 = unlimited.
+    max_vdisks: int | None = None
 
 
 def _cleanup_expired_scan_jobs():
@@ -226,7 +229,10 @@ def _run_scan_job(scan_id: str, req: ScanRequest):
                 "message": f"[{step_fraction}] {message}",
             })
 
-        raw_output = collector.fetch_all_cvm_data(progress_callback=_on_collect_progress)
+        raw_output = collector.fetch_all_cvm_data(
+            progress_callback=_on_collect_progress,
+            max_vdisks=req.max_vdisks,
+        )
         persist_raw_cvm_output(raw_output)
         _publish_scan_event(scan_id, "status", {
             "phase": "process",
@@ -1427,6 +1433,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             vdisk_ids=list(chain_vdisk_ids),
             logical_live=int(stats.get("logical_live", 0) or 0),
             logical_shared_clone=int(stats.get("logical_shared_clone", 0) or 0),
+            logical_exclusive=int(stats.get("logical_exclusive", 0) or 0),
             logical_exclusive_snapshot=int(stats.get("logical_exclusive_snapshot", 0) or 0),
             physical_peg=int(stats.get("physical_peg", 0) or 0),
             shared_bytes=0,
@@ -1797,8 +1804,13 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 "children_vdisk_ids": sorted(list(vnode.children_vdisk_ids), key=lambda x: int(x) if str(x).isdigit() else str(x)),
                 "lineage_role": lineage_role(vnode.vdisk_id),
             },
+            # Quad metrics: raw curator logical usage (not RF/compression-scaled, not Σ physical exclusive).
             "chain_stats": {
-                "logical_exclusive": int(chain_node.shared_formula_terms.get("exclusive_sum", 0) or 0),
+                "logical_exclusive": int(
+                    getattr(chain_node, "logical_exclusive", 0)
+                    or (chain_usage_map.get(str(vnode.chain_id or ""), {}) or {}).get("logical_exclusive", 0)
+                    or 0
+                ),
                 "logical_live": int(chain_node.logical_live or 0),
                 "logical_shared_clone": int(chain_node.logical_shared_clone or 0),
                 "logical_exclusive_snapshot": int(chain_node.logical_exclusive_snapshot or 0),
@@ -2165,12 +2177,28 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 if has_thick_provision
                 else "logical_exclusive_x_rf_div_compression"
             )
+            fam_tree = _chain_tree_for_cid(cid)
+            fam_members = (
+                [str(c).strip() for c in (fam_tree.member_chain_ids or []) if str(c).strip()]
+                if fam_tree else [cid]
+            )
+            if cid not in fam_members:
+                fam_members = [cid] + fam_members
+            fam_parent_map = dict(getattr(fam_tree, "chain_parent_by_id", None) or {}) if fam_tree else {}
+            fam_root = str(getattr(fam_tree, "root_chain_id", None) or cid).strip() or cid
+            # Raw logical metrics for inspector quad: excl / exclSnap / live / clone.
+            member_chain_metrics = _member_chain_metrics(fam_members or [cid])
+            formula_terms = {
+                **formula_terms,
+                "member_chain_metrics": member_chain_metrics,
+            }
+
             if len(owners) == 1:
                 owner = next(iter(owners))
                 block = {
                     "name": "Exclusive Storage",
                     "chain_id": cid,
-                    "root_chain_id": cid,
+                    "root_chain_id": fam_root or cid,
                     "lineage_id": lineage_id or None,
                     "is_mapped_exclusive_block": True,
                     "is_exclusive_storage_group": True,
@@ -2182,6 +2210,10 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                     "shared_formula_source": display_source,
                     "shared_formula_terms": formula_terms,
                     "chain_stats": chain_stats,
+                    "member_chain_ids": fam_members,
+                    "chain_parent_by_id": fam_parent_map,
+                    "member_chain_metrics": member_chain_metrics,
+                    "family_merge_source": getattr(fam_tree, "family_merge_source", None) if fam_tree else None,
                     "replication_factor": cg.replication_factor,
                     "compression_ratio": compression_ratio,
                     "container_name": cg.container_name,
@@ -2194,18 +2226,6 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                     block["value"] = block_bytes if block_bytes > 0 else 1
                 exclusive_by_owner.setdefault(owner, {})[cid] = block
             else:
-                fam_tree = _chain_tree_for_cid(cid)
-                fam_members = (
-                    [str(c).strip() for c in (fam_tree.member_chain_ids or []) if str(c).strip()]
-                    if fam_tree else [cid]
-                )
-                fam_parent_map = dict(getattr(fam_tree, "chain_parent_by_id", None) or {}) if fam_tree else {}
-                fam_root = str(getattr(fam_tree, "root_chain_id", None) or cid).strip() or cid
-                member_chain_metrics = _member_chain_metrics(fam_members or [cid])
-                formula_terms = {
-                    **formula_terms,
-                    "member_chain_metrics": member_chain_metrics,
-                }
                 block = {
                     "name": cid,
                     "chain_id": cid,
@@ -2868,7 +2888,7 @@ def download_offline_script():
 def scan_cvm(req: ScanRequest):
     try:
         collector = CVMCollector(host=req.cvm_ip, username=req.username, password=req.password)
-        raw_output = collector.fetch_all_cvm_data()
+        raw_output = collector.fetch_all_cvm_data(max_vdisks=req.max_vdisks)
         persist_raw_cvm_output(raw_output)
         return process_raw_logs(raw_output, run_id="live-ssh")
     except Exception as e:

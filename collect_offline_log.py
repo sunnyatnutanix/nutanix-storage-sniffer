@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# OFFLINE_COLLECTOR_VERSION: v2026-11-14-drr-1
+# OFFLINE_COLLECTOR_VERSION: v2026-11-28-max-vdisks-1
 from __future__ import print_function
 import subprocess
 import re
@@ -8,12 +8,58 @@ import sys
 import json
 import time
 import math
+import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+# Default guardrail: abort when vdisk_config_printer yields more than this many
+# unique vdisk_ids. Override with --max-vdisks / MAX_VDISKS (0 = unlimited).
+DEFAULT_MAX_VDISKS = 200000
 
 
 def log(msg):
     print(msg)
     sys.stdout.flush()
+
+
+def parse_cli_args():
+    parser = argparse.ArgumentParser(
+        description="Collect offline VDisk Sniffer logs from a CVM."
+    )
+    parser.add_argument(
+        "--max-vdisks",
+        "--max",
+        dest="max_vdisks",
+        type=int,
+        default=None,
+        help="Abort if vdisk_config_printer returns more than N unique vdisks "
+             "(default: env MAX_VDISKS or %d; 0 = unlimited)." % DEFAULT_MAX_VDISKS,
+    )
+    return parser.parse_args()
+
+
+def resolve_max_vdisks(cli_value):
+    if cli_value is not None:
+        return max(0, int(cli_value))
+    return max(0, get_int_env("MAX_VDISKS", DEFAULT_MAX_VDISKS))
+
+
+def enforce_vdisk_count_guardrail(total_vdisks, max_vdisks):
+    """Stop collection when discovered vdisk count exceeds the configured max."""
+    if max_vdisks <= 0:
+        return
+    if total_vdisks <= max_vdisks:
+        return
+    log("===VDISK_COUNT_GUARDRAIL_ABORT===")
+    log(
+        "[ABORT] vdisk_config_printer returned %d unique vdisks, which exceeds "
+        "the guardrail limit of %d."
+        % (total_vdisks, max_vdisks)
+    )
+    log("Consult STL before Re-run with a higher limit to proceed, e.g.:")
+    log("  python collect_offline_log.py --max-vdisks %d" % (total_vdisks,))
+    log("  # or: MAX_VDISKS=%d python collect_offline_log.py" % (total_vdisks,))
+    log("  # or: python collect_offline_log.py --max-vdisks 0   # unlimited")
+    sys.exit(2)
 
 
 def run_cmd(cmd, timeout_sec=60):
@@ -169,13 +215,19 @@ def run_chunked_parallel_with_progress(
 
 
 # Configuration Setup
+_cli_args = parse_cli_args()
 FAST_MODE = get_bool_env("FAST_MODE", False)
 MAX_CONTAINERS = get_int_env("MAX_CONTAINERS", 0)
+MAX_VDISKS = resolve_max_vdisks(_cli_args.max_vdisks)
 CURATOR_WORKERS = max(1, get_int_env("CURATOR_WORKERS", 4))
 CURATOR_VDISK_CHUNK = max(1, get_int_env("CURATOR_VDISK_CHUNK", 80 if FAST_MODE else 120))
 CURATOR_CHAIN_CHUNK = max(1, get_int_env("CURATOR_CHAIN_CHUNK", 80 if FAST_MODE else 120))
 CURATOR_RETRY_CHUNK = max(1, get_int_env("CURATOR_RETRY_CHUNK", 30 if FAST_MODE else 40))
 collector_timing = {}
+log(
+    "Guardrail: max vdisks = %s"
+    % ("unlimited" if MAX_VDISKS <= 0 else str(MAX_VDISKS))
+)
 
 # Step 1: Parallelized Core Metadata Gathering
 log("[1/9] Collecting core NCLI + vdisk metadata in parallel...")
@@ -231,6 +283,7 @@ chain_batches = int(math.ceil(float(total_chains) / CURATOR_CHAIN_CHUNK)) if tot
 log("  === Discovery Summary ===")
 log("  -> Total vDisks: %d (split into %d batches of up to %d)" % (total_vdisks, vdisk_batches, CURATOR_VDISK_CHUNK))
 log("  -> Total Chains: %d (split into %d batches of up to %d)" % (total_chains, chain_batches, CURATOR_CHAIN_CHUNK))
+enforce_vdisk_count_guardrail(total_vdisks, MAX_VDISKS)
 
 # Step 4: Curator vDisk Usage with Progress
 log("[4/9] Querying curator vdisk usage...")
@@ -275,6 +328,7 @@ collector_timing["curator_data_reduction_sec"] = round(time.time() - t0, 3)
 collector_timing["container_count"] = len(container_names)
 collector_timing["vdisk_count"] = total_vdisks
 collector_timing["chain_count"] = total_chains
+collector_timing["max_vdisks"] = MAX_VDISKS
 collector_timing["fast_mode"] = FAST_MODE
 collector_timing["skip_nfs_ls"] = True
 collector_timing["collector_workers"] = {"curator": CURATOR_WORKERS}

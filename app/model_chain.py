@@ -28,6 +28,7 @@ class ChainNode:
     child_chain_ids: Set[str] = field(default_factory=set)
     logical_live: int = 0
     logical_shared_clone: int = 0
+    logical_exclusive: int = 0
     logical_exclusive_snapshot: int = 0
     physical_peg: int = 0
     shared_bytes: int = 0

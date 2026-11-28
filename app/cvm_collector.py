@@ -6,6 +6,9 @@ import time
 
 logger = logging.getLogger("vdisk_sniffer.collector")
 
+DEFAULT_MAX_VDISKS = 200000
+
+
 class CVMCollector:
     def __init__(self, host: str, username: str = "nutanix", password: str = "", port: int = 22):
         self.host = host.strip()
@@ -13,9 +16,16 @@ class CVMCollector:
         self.password = password
         self.port = port
 
-    def fetch_all_cvm_data(self, progress_callback=None) -> str:
+    def fetch_all_cvm_data(self, progress_callback=None, max_vdisks: int = None) -> str:
         client = paramiko.SSHClient()
         client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+
+        if max_vdisks is None:
+            max_vdisks = DEFAULT_MAX_VDISKS
+        try:
+            max_vdisks = max(0, int(max_vdisks))
+        except Exception:
+            max_vdisks = DEFAULT_MAX_VDISKS
 
         cvm_python_script = r"""
 from __future__ import print_function
@@ -24,6 +34,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 collector_timing = {}
+DEFAULT_MAX_VDISKS = 200000
 
 def emit_progress(step_num, message):
     print("===PROGRESS:%s/9:%s===" % (step_num, message))
@@ -132,6 +143,16 @@ def run_chunked_parallel(ids, chunk_size, max_workers, cmd_prefix, timeout_sec=2
 
 FAST_MODE = get_bool_env("FAST_MODE", False)
 MAX_CONTAINERS = get_int_env("MAX_CONTAINERS", 0)
+# Injected by host collector; env MAX_VDISKS can still override when set on CVM.
+_injected_max_vdisks = <<MAX_VDISKS>>
+_env_max = os.environ.get("MAX_VDISKS", "").strip()
+if _env_max:
+    try:
+        MAX_VDISKS = max(0, int(_env_max))
+    except Exception:
+        MAX_VDISKS = max(0, int(_injected_max_vdisks))
+else:
+    MAX_VDISKS = max(0, int(_injected_max_vdisks))
 CURATOR_WORKERS = max(1, get_int_env("CURATOR_WORKERS", 4))
 CURATOR_VDISK_CHUNK = max(1, get_int_env("CURATOR_VDISK_CHUNK", 80 if FAST_MODE else 120))
 CURATOR_CHAIN_CHUNK = max(1, get_int_env("CURATOR_CHAIN_CHUNK", 80 if FAST_MODE else 120))
@@ -159,6 +180,21 @@ collector_timing["nfs_ls_sec"] = 0.0
 raw_vdisk_ids = sorted(set(re.findall(r'^\s*vdisk_id\s*:\s*(\d+)', vdisk_cfg, re.MULTILINE)), key=lambda x: int(x))
 raw_chain_ids = sorted(set(re.findall(r'^\s*chain_id\s*:\s*\"([0-9a-fA-F-]{36})\"', vdisk_cfg, re.MULTILINE)))
 emit_progress(3, "Parsing IDs for curator batching...")
+total_vdisks = len(raw_vdisk_ids)
+if MAX_VDISKS > 0 and total_vdisks > MAX_VDISKS:
+    print("===VDISK_COUNT_GUARDRAIL_ABORT===")
+    print(
+        "[ABORT] vdisk_config_printer returned %d unique vdisks, which exceeds "
+        "the guardrail limit of %d."
+        % (total_vdisks, MAX_VDISKS)
+    )
+    print(
+        "Consult STL before Re-run with a higher max_vdisks to proceed (0 = unlimited). "
+        "Current count=%d limit=%d."
+        % (total_vdisks, MAX_VDISKS)
+    )
+    sys.stdout.flush()
+    sys.exit(2)
 
 def run_curator_vdisk_usage(vdisk_ids, chunk_size=120):
     return run_chunked_parallel(
@@ -199,6 +235,7 @@ collector_timing["curator_data_reduction_sec"] = round(time.time() - t0, 3)
 collector_timing["container_count"] = len(container_names)
 collector_timing["vdisk_count"] = len(raw_vdisk_ids)
 collector_timing["chain_count"] = len(raw_chain_ids)
+collector_timing["max_vdisks"] = MAX_VDISKS
 collector_timing["fast_mode"] = FAST_MODE
 collector_timing["skip_nfs_ls"] = True
 collector_timing["collector_workers"] = {"curator": CURATOR_WORKERS}
@@ -228,7 +265,7 @@ print(json.dumps(collector_timing))
 emit_progress(8, "DONE: live CVM scan complete.")
 print("===COLLECTOR_OUTPUT_COMPLETE===")
 sys.stdout.flush()
-"""
+""".replace("<<MAX_VDISKS>>", str(max_vdisks))
 
         try:
             client.connect(
@@ -299,6 +336,15 @@ sys.stdout.flush()
             if raw_stderr.strip():
                 logger.warning("Live collector stderr had output: %s", raw_stderr.strip())
             raw_output = re.sub(r"^===PROGRESS:\d+/\d+:.*===\s*$", "", raw_output, flags=re.MULTILINE).strip()
+            if "===VDISK_COUNT_GUARDRAIL_ABORT===" in raw_output:
+                abort_lines = [
+                    ln.strip() for ln in raw_output.splitlines()
+                    if ln.strip() and "===PROGRESS:" not in ln
+                ]
+                detail = "\n".join(abort_lines[-8:]) if abort_lines else (
+                    "vdisk_config_printer exceeded the max vdisks guardrail."
+                )
+                raise Exception(detail)
             required_markers = [
                 "===VDISK_CFG_START===",
                 "===NCLI_SP_START===",

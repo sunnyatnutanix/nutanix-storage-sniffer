@@ -375,10 +375,6 @@
 
             <div class="grid grid-cols-2 gap-3 text-xs">
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
-                    <span class="text-slate-300 font-medium">Pending Deletion</span>
-                    <input type="color" id="picker-pendingDeletion" onchange="updateColorFromPicker('pendingDeletion', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
-                </div>
-                <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
                     <span class="text-slate-300 font-medium">Recycle Bin</span>
                     <input type="color" id="picker-recycleBin" onchange="updateColorFromPicker('recycleBin', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
                 </div>
@@ -417,6 +413,10 @@
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
                     <span class="text-slate-300 font-medium">Active Chain Highlight</span>
                     <input type="color" id="picker-activeChain" onchange="updateColorFromPicker('activeChain', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
+                </div>
+                <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
+                    <span class="text-slate-300 font-medium">Hover Highlight</span>
+                    <input type="color" id="picker-hoverHighlight" onchange="updateColorFromPicker('hoverHighlight', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
                 </div>
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
                     <span class="text-slate-300 font-medium">Partial Extents</span>
@@ -528,7 +528,7 @@
                 <button id="mode-file-btn" onclick="switchMode('file')" class="px-3 h-full rounded text-white/90 hover:text-white transition flex items-center justify-center">Offline Mode</button>
             </div>
 
-            <div class="w-[36rem] flex-shrink-0 h-full">
+            <div class="w-[42rem] flex-shrink-0 h-full">
                 <form id="cvm-form" onsubmit="scanCVM(event)" class="flex items-stretch gap-2 text-xs w-full h-full">
                     <input type="text" id="cvm_ip" placeholder="CVM IP (e.g. 192.168.100.21)" required
                            class="flex-1 min-w-0 basis-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
@@ -536,6 +536,10 @@
                            class="flex-1 min-w-0 basis-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
                     <input type="password" id="password" placeholder="Password" required
                            class="flex-1 min-w-0 basis-0 h-full bg-slate-900 border border-slate-600 px-3 py-0 rounded focus:outline-none focus:border-sky-500">
+                    <input type="number" id="max_vdisks" min="0" step="1" placeholder="max"
+                           title="Max unique vdisks from vdisk_config_printer before abort (default 200000; 0 = unlimited)"
+                           class="w-20 shrink-0 h-full bg-slate-900 border border-slate-600 px-2 py-0 rounded focus:outline-none focus:border-sky-500 font-mono"
+                           value="200000">
                     <button type="submit" id="scan-btn"
                             class="w-24 shrink-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-sky-400 transition flex items-center justify-center">
                         Analyze
@@ -607,7 +611,13 @@
                         <button onclick="openColorModal()" class="text-xs bg-slate-700 hover:bg-amber-600 text-slate-200 px-2.5 rounded transition flex-shrink-0 flex items-center justify-center leading-none" title="Customize palette">🎨</button>
                     </div>
                 </div>
-                <span class="block text-[10px] text-slate-500 text-center">Filter · Text · Colors</span>
+                <div class="flex items-center justify-center gap-3 text-[10px] text-slate-500">
+                    <span>Filter · Text · Colors</span>
+                    <span class="inline-flex items-center gap-1.5 text-slate-400" title="Border shown when hovering a chain in Storage Hierarchy or Inspector">
+                        <span id="swatch-hoverHighlight" style="width:10px;height:10px;border:1.5px solid #ffffff;border-radius:2px;display:inline-block;background:transparent;box-sizing:border-box;"></span>
+                        Hover
+                    </span>
+                </div>
             </div>
         </div>
 
@@ -1160,6 +1170,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             otherVDisks: '#0369a1',
             vdisk: '#3f5765',
             activeChain: '#fdc41f',
+            hoverHighlight: '#ffffff',
             partialExtents: '#f23e86',
             totalGarbage: '#5c6470'
         };
@@ -1361,7 +1372,14 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         function updateColorSwatches() {
             Object.keys(themeColors).forEach(key => {
                 const swatch = document.getElementById(`swatch-${key}`);
-                if (swatch) swatch.style.backgroundColor = themeColors[key];
+                if (swatch) {
+                    if (key === "hoverHighlight") {
+                        swatch.style.borderColor = themeColors[key];
+                        swatch.style.backgroundColor = "transparent";
+                    } else {
+                        swatch.style.backgroundColor = themeColors[key];
+                    }
+                }
                 const picker = document.getElementById(`picker-${key}`);
                 if (picker) picker.value = themeColors[key];
             });
@@ -1458,7 +1476,6 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (!menu) return;
             const items = [
                 { key: "", label: "All" },
-                { key: "pendingDeletion", label: "Pending Deletion" },
                 { key: "recycleBin", label: "Recycle Bin" },
                 { key: "vm", label: "VMs" },
                 { key: "vg", label: "Volume Groups" },
@@ -1484,7 +1501,6 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function updateLegendDropdownStyles() {
             const labelByKey = {
-                pendingDeletion: "Pending Deletion",
                 recycleBin: "Recycle Bin",
                 vm: "VMs",
                 vg: "Volume Groups",
@@ -1500,7 +1516,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             };
             if (activeLegendFilter === "vdisk") activeLegendFilter = null;
             // Dropped legend keys: clear stale filter selection.
-            if (["sharedSnapshots", "exclusiveStorage", "snapshotVdisks", "baseShare"].includes(activeLegendFilter)) {
+            if (["pendingDeletion", "sharedSnapshots", "exclusiveStorage", "snapshotVdisks", "baseShare"].includes(activeLegendFilter)) {
                 activeLegendFilter = null;
             }
             const activeColor = activeLegendFilter ? (themeColors[activeLegendFilter] || "#cbd5e1") : "#cbd5e1";
@@ -2989,7 +3005,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return String(Math.round(val));
         }
 
-        // excl / exclSnap  live / clone (raw curator chain metrics).
+        // excl / exclSnap / live / clone — raw curator logical usage (not RF/compression-scaled).
         function formatChainQuadMetrics(stats) {
             const s = stats || {};
             const excl = formatCompactBytes(s.logical_exclusive || 0);
@@ -3292,10 +3308,15 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             showStatusOverlay("Connecting to CVM and querying Storage Pool & Curator stats...");
             errorBox.classList.add("hidden");
 
+            const maxVdisksRaw = String(document.getElementById("max_vdisks").value || "").trim();
+            const maxVdisksParsed = maxVdisksRaw === "" ? null : Number(maxVdisksRaw);
             const payload = {
                 cvm_ip: cvmIp,
                 username: document.getElementById("username").value,
-                password: document.getElementById("password").value
+                password: document.getElementById("password").value,
+                max_vdisks: (maxVdisksParsed !== null && Number.isFinite(maxVdisksParsed) && maxVdisksParsed >= 0)
+                    ? Math.floor(maxVdisksParsed)
+                    : null,
             };
 
             try {
@@ -3451,6 +3472,35 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return s;
         }
 
+        function isUuidString(value) {
+            return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                String(value || "").trim()
+            );
+        }
+
+        function chainBlockMemberCount(data) {
+            if (!data) return 0;
+            if (Array.isArray(data.member_chain_ids) && data.member_chain_ids.length > 0) {
+                return data.member_chain_ids.length;
+            }
+            // Match inspector Member Chains fallback when only the root chain is known.
+            if (data.chain_id || data.root_chain_id) return 1;
+            return 0;
+        }
+
+        // Title / hierarchy label for chain tiles: "5-f08cf149..."
+        function chainBlockTitleLabel(data) {
+            if (!data) return "n/a";
+            const rawName = String(data.name || "").trim();
+            const chainId = String(data.chain_id || data.root_chain_id || "").trim();
+            const uuidSource = isUuidString(rawName) ? rawName : (isUuidString(chainId) ? chainId : "");
+            const count = chainBlockMemberCount(data);
+            if (uuidSource && count > 0) {
+                return `${count}-${shortUuidLabel(uuidSource)}`;
+            }
+            return shortUuidLabel(rawName || chainId || "n/a");
+        }
+
         function isChainBlockTitleNode(data) {
             if (!data) return false;
             return !!(data.is_chain_exclusive_node
@@ -3506,7 +3556,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (isContainerLike && hasContainerId) {
                 return `${baseName} (ID: ${info.container_id})`;
             }
-            if (isChainBlockTitleNode(info)) return shortUuidLabel(baseName);
+            if (isChainBlockTitleNode(info)) return chainBlockTitleLabel(info);
             return baseName;
         }
 
@@ -3927,7 +3977,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 const isLast = idx === trail.length - 1;
                 const link = document.createElement("span");
                 link.className = `cursor-pointer hover:underline ${isLast ? 'text-sky-400 font-bold' : 'text-slate-400'}`;
-                const crumbName = isChainBlockTitleNode(n.data) ? shortUuidLabel(n.data.name) : n.data.name;
+                const crumbName = isChainBlockTitleNode(n.data) ? chainBlockTitleLabel(n.data) : n.data.name;
                 link.textContent = crumbName;
                 link.title = n.data.name || "";
                 link.onclick = (e) => {
@@ -4136,6 +4186,45 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function setHierarchyTreemapHover(d3Node) {
             const drawn = d3Node ? findDrawnNodeForHierarchyHover(d3Node) : null;
+            if (drawn === lastHoveredNode) return;
+            lastHoveredNode = drawn;
+            hideFloatingTooltip();
+            drawCanvasState();
+        }
+
+        // Map an inspector Chain Hierarchy row to the drawn treemap tile for that chain.
+        function findDrawnNodeForChainHover(chainId) {
+            const cid = String(chainId || "").trim();
+            if (!cid || !currentDrawnNodes.length) return null;
+            let best = null;
+            let bestScore = -1;
+            for (let i = currentDrawnNodes.length - 1; i >= 0; i--) {
+                const n = currentDrawnNodes[i];
+                const d = n && n.data;
+                if (!d) continue;
+                let score = 0;
+                if (String(d.chain_id || "") === cid) {
+                    if (d.is_chain_exclusive_node) score = 50;
+                    else if (d.is_mapped_exclusive_block || d.is_exclusive_storage_group) score = 45;
+                    else if (d.is_shared_snapshots_block) score = 40;
+                    else if (d.is_family_shared_clone_block || d.is_shared_clone_block || d.is_shared_parent_vdisk) score = 35;
+                    else if (d.is_non_exclusive_usage_block || d.is_base_share_block) score = 25;
+                    else if (d.vdisk_id !== undefined && d.vdisk_id !== null) score = 15;
+                    else score = 10;
+                } else if (Array.isArray(d.member_chain_ids)
+                    && d.member_chain_ids.some(m => String(m) === cid)) {
+                    score = 5;
+                }
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = n;
+                }
+            }
+            return best;
+        }
+
+        function setInspectorChainTreemapHover(chainId) {
+            const drawn = chainId ? findDrawnNodeForChainHover(chainId) : null;
             if (drawn === lastHoveredNode) return;
             lastHoveredNode = drawn;
             hideFloatingTooltip();
@@ -4502,7 +4591,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                             ctx.font = `bold ${titleFont}px sans-serif`;
                             ctx.textAlign = "start";
                             ctx.textBaseline = "middle";
-                            const label = isChainBlockTitleNode(d.data) ? shortUuidLabel(d.data.name) : d.data.name;
+                            const label = isChainBlockTitleNode(d.data) ? chainBlockTitleLabel(d.data) : d.data.name;
                             const titleText = resolveTreemapTitleText(ctx, label, getRealNodeSum(d), Math.max(0, w - 8));
                             if (titleText) {
                                 drawTreemapLabel(ctx, titleText, d.x0 + 4, d.y0 + barH * 0.55, { fill: labelFill });
@@ -4569,7 +4658,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 ctx.save();
                 ctx.shadowBlur = 0;
                 ctx.shadowColor = "transparent";
-                ctx.strokeStyle = "#ffffff";
+                ctx.strokeStyle = themeColors.hoverHighlight || "#ffffff";
                 ctx.lineWidth = 1.5;
                 ctx.strokeRect(d.x0 + 0.5, d.y0 + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
                 ctx.restore();
@@ -5332,10 +5421,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 const safe = escapeHtml(cid);
                 const isCurrent = highlightId && cid === highlightId;
                 const rootBadge = isRoot ? `<span class="ml-1 text-[9px] text-emerald-400 font-semibold">root</span>` : "";
-                const currentBadge = isCurrent ? `<span class="ml-1 text-[9px] text-sky-200 font-semibold">current</span>` : "";
-                const btnClass = isCurrent
-                    ? "text-left font-mono text-sky-100 font-semibold hover:text-white break-all"
-                    : "text-left font-mono text-sky-300 hover:text-sky-200 break-all";
+                const currentBadge = isCurrent ? `<span class="ml-1 text-[9px] text-emerald-400 font-semibold">current</span>` : "";
+                const btnClass = "text-left font-mono text-sky-300 hover:text-sky-200 break-all";
                 let metricsHtml;
                 if (useQuadMetrics) {
                     const quad = formatChainQuadMetrics(statsForChain(cid));
@@ -5353,10 +5440,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 `;
             }
 
-            function highlightRowClass(cid) {
-                return (highlightId && cid === highlightId)
-                    ? "inline-flex items-start gap-1 flex-wrap max-w-full bg-sky-900/50 border border-sky-400/50 rounded px-1 py-0.5"
-                    : "inline-flex items-start gap-1 flex-wrap max-w-full";
+            function chainRowWrap(cid, isRoot) {
+                const safe = escapeHtml(String(cid || "").trim());
+                return `<span class="inline-flex items-start gap-1 flex-wrap max-w-full"
+                    onmouseenter="setInspectorChainTreemapHover('${safe}')"
+                    onmouseleave="setInspectorChainTreemapHover(null)">${chainRowLabel(cid, isRoot)}</span>`;
             }
 
             function renderNode(cid, isRoot) {
@@ -5365,7 +5453,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 }
                 visited.add(cid);
                 const kids = childIdsFor(cid);
-                const row = `<span class="${highlightRowClass(cid)}">${chainRowLabel(cid, isRoot)}</span>`;
+                const row = chainRowWrap(cid, isRoot);
                 if (!kids.length) {
                     return `<div class="ml-2 mt-1 border-l border-slate-700/60 pl-2 text-[10px]">${row}</div>`;
                 }
@@ -5381,11 +5469,13 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const hasDescendants = childIdsFor(rootId).length > 0;
             if (!hasDescendants && (!memberSet || memberSet.size <= 1)) {
                 return `
-                    <div class="text-[10px]"><span class="${highlightRowClass(rootId)}">${chainRowLabel(rootId, true)}</span></div>
-                    <div class="text-slate-500 italic text-[10px] mt-1">No descendant chains</div>
+                    <div class="max-h-48 overflow-y-auto pr-1" onmouseleave="setInspectorChainTreemapHover(null)">
+                        <div class="text-[10px]">${chainRowWrap(rootId, true)}</div>
+                        <div class="text-slate-500 italic text-[10px] mt-1">No descendant chains</div>
+                    </div>
                 `;
             }
-            return `<div class="max-h-48 overflow-y-auto pr-1">${renderNode(rootId, true)}</div>`;
+            return `<div class="max-h-48 overflow-y-auto pr-1" onmouseleave="setInspectorChainTreemapHover(null)">${renderNode(rootId, true)}</div>`;
         }
 
         function renderInspectorChainFamilySection(currentChainId, memberChainIds, options) {
@@ -5413,7 +5503,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const sizeMetricLabel = quadMetrics
                 ? `<div class="flex justify-between items-center text-[10px]">
                         <span class="text-slate-400">Tree Sizes:</span>
-                        <span class="font-mono text-amber-200/90">excl / exclSnap / live / clone</span>
+                        <span class="font-mono text-amber-200/90">excl / exclSnap / live / clone (logical)</span>
                    </div>`
                 : (sizeMetric
                     ? `<div class="flex justify-between items-center text-[10px]">
@@ -5629,9 +5719,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                             const exclusiveBytes = Number(
                                 leaf.data.real_bytes != null ? leaf.data.real_bytes : getRealNodeSum(leaf)
                             );
+                            const provisionBytes = Number(leaf.data.vdisk_size || 0);
                             return {
                                 id: String(leaf.data.vdisk_id),
                                 exclusiveBytes: Number.isFinite(exclusiveBytes) ? exclusiveBytes : 0,
+                                provisionBytes: Number.isFinite(provisionBytes) ? provisionBytes : 0,
                             };
                         })
                         .sort((a, b) => {
@@ -5645,15 +5737,15 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     fieldsHtml += `
                         <div class="inspector-vdisk-list-card mt-2 p-2 bg-slate-950/70 border ${borderClass} rounded-lg space-y-1.5">
                             <div class="text-[11px] font-bold ${titleClass} border-b border-slate-800 pb-1 flex-shrink-0">${ownerLabel} VDisk Exclusive Sizes</div>
-                            <div class="text-[10px] text-slate-400 flex-shrink-0">Ordered by vdisk id (asc), total: <span class="font-mono text-emerald-300">${formatBytes(totalExclusive)}</span></div>
+                            <div class="text-[10px] text-slate-400 flex-shrink-0">Ordered by vdisk id (asc), exclusive / provisioned, total exclusive: <span class="font-mono text-emerald-300">${formatBytes(totalExclusive)}</span></div>
                             <div class="inspector-vdisk-list-body pr-1 space-y-1.5 custom-scrollbar">
                                 ${ownerRows.map((row, idx) => {
                                     const pct = maxExclusive > 0 ? Math.max(2, Math.round((row.exclusiveBytes / maxExclusive) * 100)) : 2;
                                     return `
                                         <div class="text-[10px]">
-                                            <div class="flex justify-between items-center mb-0.5">
+                                            <div class="flex justify-between items-center mb-0.5 gap-2">
                                                 <span class="font-mono text-slate-200">${idx + 1}. ${row.id}</span>
-                                                <span class="font-mono text-amber-300">${formatBytes(row.exclusiveBytes)}</span>
+                                                <span class="font-mono text-amber-300 whitespace-nowrap">${formatBytes(row.exclusiveBytes)} / ${formatBytes(row.provisionBytes)}</span>
                                             </div>
                                             <div class="h-2 bg-slate-800 rounded">
                                                 <div class="h-2 ${barClass} rounded" style="width:${pct}%"></div>
@@ -5917,9 +6009,19 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                                 `).join("") : `<div class="text-slate-500 text-[10px] italic">No nested vdisks</div>`}
                             </div>
                         </div>
-                        ${renderInspectorChainFamilySection(info.chain_id || leaf.chain_id || info.name, null, {
-                            sizeMetric: "logical_exclusive",
-                        })}
+                        ${renderInspectorChainFamilySection(
+                            info.chain_id || leaf.chain_id || info.name,
+                            Array.isArray(leaf.member_chain_ids) ? leaf.member_chain_ids
+                                : (Array.isArray(info.member_chain_ids) ? info.member_chain_ids : null),
+                            {
+                                rootChainId: String(info.root_chain_id || leaf.root_chain_id || info.chain_id || leaf.chain_id || "").trim(),
+                                chainParentById: info.chain_parent_by_id || leaf.chain_parent_by_id || null,
+                                familyMergeSource: info.family_merge_source || leaf.family_merge_source || "",
+                                quadMetrics: true,
+                                memberChainMetrics: info.member_chain_metrics || leaf.member_chain_metrics
+                                    || terms.member_chain_metrics || null,
+                            }
+                        )}
                     </div>
                 `;
 
