@@ -213,6 +213,44 @@
         
         #treemap-canvas {
             will-change: transform;
+            cursor: grab;
+            touch-action: none;
+        }
+
+        #treemap-canvas.panning {
+            cursor: grabbing;
+        }
+
+        #treemap-canvas.selecting {
+            cursor: crosshair;
+        }
+
+        /* Ctrl/Cmd + drag rectangular zoom overlay (viewport-fixed) */
+        #treemap-selection-box {
+            position: fixed;
+            display: none;
+            pointer-events: none;
+            border: 1.5px solid #38bdf8;
+            background: rgba(56, 189, 248, 0.16);
+            box-shadow: 0 0 0 9999px rgba(2, 6, 23, 0.36), inset 0 0 12px rgba(56, 189, 248, 0.25);
+            border-radius: 4px;
+            z-index: 45;
+        }
+
+        #treemap-selection-box::after {
+            content: "CTRL + DRAG ZOOM";
+            position: absolute;
+            top: -22px;
+            left: 0;
+            background: #0284c7;
+            color: #ffffff;
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+            font-size: 10px;
+            font-weight: 600;
+            letter-spacing: 0.06em;
+            padding: 2px 6px;
+            border-radius: 4px;
+            white-space: nowrap;
         }
 
         /* Make datetime-local calendar trigger visible on dark backgrounds */
@@ -482,6 +520,9 @@
     <!-- Floating Cursor Tooltip -->
     <div id="floating-tooltip" class="fixed hidden bg-slate-900/80 text-slate-300 text-xs px-3 py-2 rounded shadow-2xl pointer-events-none z-[9999] transition-opacity duration-75"></div>
 
+    <!-- Ctrl/Cmd + drag zoom selection overlay -->
+    <div id="treemap-selection-box"></div>
+
     <!-- Hidden Offline Log Analysis Panel -->
     <div id="offline-analysis-panel" class="fixed inset-0 h-screen bg-slate-950 border-t-2 border-emerald-500 shadow-2xl z-[70] transform translate-y-full transition-transform duration-300 ease-out flex flex-col">
         <div class="flex items-center justify-between px-4 py-3 border-b border-slate-700 bg-slate-900">
@@ -639,6 +680,10 @@
                     <span>🔍 Search</span>
                     <kbd class="text-[10px] bg-slate-700 border border-slate-600 px-1 rounded text-slate-400 font-mono">/</kbd>
                 </button>
+                <span id="treemap-zoom-label" class="font-mono text-[10px] text-emerald-300/90 flex-shrink-0 ml-1" title="Camera zoom">1.00×</span>
+                <button type="button" id="treemap-reset-view-btn" onclick="resetTreemapCamera(true)"
+                        class="px-2 py-0.5 bg-slate-800 border border-slate-700 hover:border-sky-500 rounded text-[10px] text-slate-300 hover:text-white transition flex-shrink-0"
+                        title="Reset camera zoom/pan (does not change hierarchy)">Reset View</button>
             </div>
 
             <div class="flex-1 relative overflow-hidden w-full" id="canvas-wrapper">
@@ -776,6 +821,38 @@
         let activeLegendFilter = null; 
         let currentDrawnNodes = [];
         let lastHoveredNode = null;
+
+        // Camera over the laid-out treemap world: screen = world * scale + offset
+        const treemapCamera = {
+            scale: 1,
+            offsetX: 0,
+            offsetY: 0,
+            // Settled fit = 1× (world laid out to the view). Overscroll floor = 0.8, then bounce back.
+            fitScale: 1,
+            minScale: 0.8,
+            maxScale: 40,
+            animId: null,
+            bounceTimer: null,
+            layoutKey: null,
+        };
+        const treemapWorld = { width: 1, height: 1 };
+        const treemapInteraction = {
+            mode: "none", // none | pan | box-zoom
+            startScreenX: 0,
+            startScreenY: 0,
+            lastScreenX: 0,
+            lastScreenY: 0,
+            startClientX: 0,
+            startClientY: 0,
+            lastClientX: 0,
+            lastClientY: 0,
+            ctrlHeld: false,
+            didDrag: false,
+            handlersBound: false,
+            windowHandlersBound: false,
+        };
+        let suppressTreemapClick = false;
+        const TREEMAP_PAN_CLICK_PX = 5;
         let loadedOfflineFileName = "";
         let loadedOfflineRawText = "";
         let loadedOfflineSections = [];
@@ -1746,11 +1823,21 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         }
 
         window.addEventListener("keydown", (e) => {
+            if (e.key === "Control" || e.key === "Meta" || e.ctrlKey || e.metaKey) {
+                treemapInteraction.ctrlHeld = true;
+                updateTreemapCursorClass();
+            }
             const activeTag = document.activeElement ? document.activeElement.tagName.toLowerCase() : "";
             if (e.key === "/" && activeTag !== "input" && activeTag !== "textarea") {
                 e.preventDefault();
                 openSearchModal();
             } else if (e.key === "Escape") {
+                if (treemapInteraction.mode === "box-zoom") {
+                    treemapInteraction.mode = "none";
+                    hideTreemapSelectionBox();
+                    updateTreemapCursorClass();
+                    return;
+                }
                 hideLegendFilterMenu();
                 const modal = document.getElementById("search-modal");
                 const cModal = document.getElementById("color-modal");
@@ -1778,6 +1865,26 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                             syncTreeHighlight(currentHierarchyNode);
                         }
                     }
+                }
+            }
+        });
+        window.addEventListener("keyup", (e) => {
+            if (!e.ctrlKey && !e.metaKey) {
+                treemapInteraction.ctrlHeld = false;
+                if (treemapInteraction.mode === "box-zoom") {
+                    const sx0 = treemapInteraction.startScreenX;
+                    const sy0 = treemapInteraction.startScreenY;
+                    const sx1 = treemapInteraction.lastScreenX;
+                    const sy1 = treemapInteraction.lastScreenY;
+                    treemapInteraction.mode = "none";
+                    hideTreemapSelectionBox();
+                    updateTreemapCursorClass();
+                    if (treemapInteraction.didDrag) {
+                        suppressTreemapClick = true;
+                        zoomToScreenRect(sx0, sy0, sx1, sy1);
+                    }
+                } else {
+                    updateTreemapCursorClass();
                 }
             }
         });
@@ -3184,6 +3291,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
             const treemap = document.getElementById("treemap");
             if (treemap) treemap.innerHTML = "";
+            treemapInteraction.handlersBound = false;
+            treemapInteraction.mode = "none";
+            treemapCamera.layoutKey = null;
+            hideTreemapSelectionBox();
+            resetTreemapCamera(false);
 
             const treeInner = document.getElementById("hierarchy-tree-inner");
             if (treeInner) {
@@ -3488,17 +3600,32 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return 0;
         }
 
-        // Title / hierarchy label for chain tiles: "5-f08cf149..."
-        function chainBlockTitleLabel(data) {
+        // Title / hierarchy label for chain tiles: "5-f08cf149..." or full UUID when opts.full.
+        function chainBlockTitleLabel(data, opts) {
             if (!data) return "n/a";
+            const preferFull = !!(opts && opts.full);
             const rawName = String(data.name || "").trim();
             const chainId = String(data.chain_id || data.root_chain_id || "").trim();
             const uuidSource = isUuidString(rawName) ? rawName : (isUuidString(chainId) ? chainId : "");
             const count = chainBlockMemberCount(data);
-            if (uuidSource && count > 0) {
-                return `${count}-${shortUuidLabel(uuidSource)}`;
+            const uuidPart = uuidSource
+                ? (preferFull ? uuidSource : shortUuidLabel(uuidSource))
+                : "";
+            if (uuidPart && count > 0) {
+                return `${count}-${uuidPart}`;
             }
+            if (preferFull) return rawName || chainId || "n/a";
             return shortUuidLabel(rawName || chainId || "n/a");
+        }
+
+        // Hierarchy: use full UUID when the row has enough horizontal room.
+        function resolveHierarchyChainLabel(data, availablePx) {
+            const full = chainBlockTitleLabel(data, { full: true });
+            const short = chainBlockTitleLabel(data, { full: false });
+            if (!full || full === short) return short;
+            // text-xs sans ≈ 6.6px/char; leave a little slack.
+            const needPx = full.length * 6.6;
+            return (availablePx > 0 && needPx <= availablePx) ? full : short;
         }
 
         function isChainBlockTitleNode(data) {
@@ -3542,7 +3669,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return "📁";
         }
 
-        function getDisplayNodeName(info) {
+        function getDisplayNodeName(info, opts) {
             const baseName = (info && info.name) ? info.name : "n/a";
             const isContainerLike = info && info.children && !info.vdisk_id
                 && !info.is_shared_clone_block && !info.is_family_shared_clone_block && !info.is_shared_parent_vdisk
@@ -3556,7 +3683,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (isContainerLike && hasContainerId) {
                 return `${baseName} (ID: ${info.container_id})`;
             }
-            if (isChainBlockTitleNode(info)) return chainBlockTitleLabel(info);
+            if (isChainBlockTitleNode(info)) return chainBlockTitleLabel(info, opts);
             return baseName;
         }
 
@@ -3773,9 +3900,22 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             }
             if (d3Node.data.is_unmapped_chain_folder) el.dataset.unmappedFolder = "1";
 
-            const chainTitle = d3Node.data.is_chain_hierarchy_node
-                ? ` title="${escapeHtml(d3Node.data.chain_id || d3Node.data.name || "")}"`
+            const treeContainer = document.getElementById("hierarchy-tree-container");
+            const sizeColApprox = Math.max(48, String(row.size || "").length * 6.5 + 8);
+            const chromePx = row.depth * 14 + 8 + 16 + 22 + sizeColApprox + 12;
+            const nameAvailPx = Math.max(40, (treeContainer ? treeContainer.clientWidth : 240) - chromePx);
+            const isChainLabel = isChainBlockTitleNode(d3Node.data);
+            const displayName = isChainLabel
+                ? resolveHierarchyChainLabel(d3Node.data, nameAvailPx)
+                : row.name;
+            const fullChainName = isChainLabel
+                ? chainBlockTitleLabel(d3Node.data, { full: true })
                 : "";
+            const nameTitle = isChainLabel
+                ? ` title="${escapeHtml(fullChainName || d3Node.data.chain_id || d3Node.data.name || "")}"`
+                : (d3Node.data.is_chain_hierarchy_node
+                    ? ` title="${escapeHtml(d3Node.data.chain_id || d3Node.data.name || "")}"`
+                    : "");
 
             el.innerHTML = `
                 <button type="button" class="caret-btn w-4 h-4 flex items-center justify-center mr-1 text-slate-400 hover:text-white transition-transform flex-shrink-0 ${row.hasChildren ? "" : "invisible"}">
@@ -3784,7 +3924,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     </svg>
                 </button>
                 <span class="mr-1.5 text-sm flex-shrink-0">${row.icon}</span>
-                <span class="name flex-1 truncate group-hover:text-sky-300 font-medium"${chainTitle}>${escapeHtml(row.name)}</span>
+                <span class="name flex-1 truncate group-hover:text-sky-300 font-medium"${nameTitle}>${escapeHtml(displayName)}</span>
                 <span class="size text-[10px] font-mono text-slate-400 ml-1 flex-shrink-0">${escapeHtml(row.size)}</span>
             `;
 
@@ -3906,6 +4046,16 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         document.getElementById("canvas-wrapper").addEventListener("contextmenu", function(e) {
             e.preventDefault();
             if (isAnimating) return;
+            // When camera is zoomed in, right-click resets view; otherwise drill to parent.
+            if (treemapCamera.scale > treemapCamera.fitScale + 1e-3) {
+                stopTreemapCameraAnimation();
+                if (treemapCamera.bounceTimer) {
+                    clearTimeout(treemapCamera.bounceTimer);
+                    treemapCamera.bounceTimer = null;
+                }
+                animateTreemapCameraTo(treemapCamera.fitScale, 0, 0, 240);
+                return;
+            }
             if (currentHierarchyNode && currentHierarchyNode.parent) {
                 zoomToNode(currentHierarchyNode.parent, null, true, true);
             }
@@ -4241,6 +4391,324 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             updateBreadcrumbs(currentHierarchyNode);
         }
 
+        function updateTreemapZoomLabel() {
+            const el = document.getElementById("treemap-zoom-label");
+            if (el) el.textContent = `${treemapCamera.scale.toFixed(2)}×`;
+        }
+
+        function stopTreemapCameraAnimation() {
+            if (treemapCamera.animId !== null) {
+                cancelAnimationFrame(treemapCamera.animId);
+                treemapCamera.animId = null;
+            }
+        }
+
+        function easeOutCubic(t) {
+            return 1 - Math.pow(1 - t, 3);
+        }
+
+        function getTreemapCanvasSize() {
+            const wrapper = document.getElementById("canvas-wrapper");
+            return {
+                width: wrapper ? wrapper.clientWidth : treemapWorld.width,
+                height: wrapper ? wrapper.clientHeight : treemapWorld.height,
+            };
+        }
+
+        function clampTreemapCamera() {
+            const view = getTreemapCanvasSize();
+            const viewW = Math.max(1, view.width);
+            const viewH = Math.max(1, view.height);
+            const worldW = Math.max(1, treemapWorld.width);
+            const worldH = Math.max(1, treemapWorld.height);
+            const scaledW = worldW * treemapCamera.scale;
+            const scaledH = worldH * treemapCamera.scale;
+            // Overscroll / undersized: keep world centered in the view.
+            if (scaledW <= viewW) {
+                treemapCamera.offsetX = (viewW - scaledW) / 2;
+            } else {
+                const minOffsetX = viewW - scaledW;
+                treemapCamera.offsetX = Math.min(0, Math.max(minOffsetX, treemapCamera.offsetX));
+            }
+            if (scaledH <= viewH) {
+                treemapCamera.offsetY = (viewH - scaledH) / 2;
+            } else {
+                const minOffsetY = viewH - scaledH;
+                treemapCamera.offsetY = Math.min(0, Math.max(minOffsetY, treemapCamera.offsetY));
+            }
+        }
+
+        function scheduleTreemapFitBounce() {
+            if (treemapCamera.bounceTimer) {
+                clearTimeout(treemapCamera.bounceTimer);
+                treemapCamera.bounceTimer = null;
+            }
+            if (treemapCamera.scale >= treemapCamera.fitScale - 1e-6) return;
+            treemapCamera.bounceTimer = setTimeout(() => {
+                treemapCamera.bounceTimer = null;
+                if (treemapCamera.scale < treemapCamera.fitScale - 1e-6) {
+                    animateTreemapCameraTo(treemapCamera.fitScale, 0, 0, 220);
+                }
+            }, 140);
+        }
+
+        function resetTreemapCamera(redraw) {
+            stopTreemapCameraAnimation();
+            if (treemapCamera.bounceTimer) {
+                clearTimeout(treemapCamera.bounceTimer);
+                treemapCamera.bounceTimer = null;
+            }
+            treemapCamera.scale = treemapCamera.fitScale;
+            treemapCamera.offsetX = 0;
+            treemapCamera.offsetY = 0;
+            updateTreemapZoomLabel();
+            updateTreemapCursorClass();
+            if (redraw) drawCanvasState();
+        }
+
+        function screenToWorld(sx, sy) {
+            return {
+                x: (sx - treemapCamera.offsetX) / treemapCamera.scale,
+                y: (sy - treemapCamera.offsetY) / treemapCamera.scale,
+            };
+        }
+
+        function clientToCanvasScreen(clientX, clientY) {
+            const canvas = document.getElementById("treemap-canvas");
+            if (!canvas) return { x: 0, y: 0 };
+            const rect = canvas.getBoundingClientRect();
+            return { x: clientX - rect.left, y: clientY - rect.top };
+        }
+
+        function animateTreemapCameraTo(targetScale, targetOffsetX, targetOffsetY, durationMs) {
+            stopTreemapCameraAnimation();
+            const duration = durationMs == null ? 280 : durationMs;
+            const clampedScale = Math.max(
+                treemapCamera.minScale,
+                Math.min(treemapCamera.maxScale, targetScale)
+            );
+            const startScale = treemapCamera.scale;
+            const startOffsetX = treemapCamera.offsetX;
+            const startOffsetY = treemapCamera.offsetY;
+            const startTime = performance.now();
+
+            function step(now) {
+                const elapsed = now - startTime;
+                const rawT = Math.min(1, elapsed / duration);
+                const eased = easeOutCubic(rawT);
+                treemapCamera.scale = startScale + (clampedScale - startScale) * eased;
+                treemapCamera.offsetX = startOffsetX + (targetOffsetX - startOffsetX) * eased;
+                treemapCamera.offsetY = startOffsetY + (targetOffsetY - startOffsetY) * eased;
+                clampTreemapCamera();
+                updateTreemapZoomLabel();
+                drawCanvasState();
+                if (rawT < 1) {
+                    treemapCamera.animId = requestAnimationFrame(step);
+                } else {
+                    treemapCamera.animId = null;
+                }
+            }
+
+            treemapCamera.animId = requestAnimationFrame(step);
+        }
+
+        // Google Maps–like zoom: world point under (sx, sy) stays locked under the cursor.
+        // Zoom-out may overscroll to minScale (0.8), then bounce back to fitScale (1×).
+        function zoomAroundScreenPoint(sx, sy, zoomFactor) {
+            stopTreemapCameraAnimation();
+            const prevScale = treemapCamera.scale;
+            const nextScale = Math.max(
+                treemapCamera.minScale,
+                Math.min(treemapCamera.maxScale, prevScale * zoomFactor)
+            );
+            if (Math.abs(nextScale - prevScale) < 1e-9) {
+                if (nextScale < treemapCamera.fitScale - 1e-6) scheduleTreemapFitBounce();
+                return;
+            }
+            const worldX = (sx - treemapCamera.offsetX) / prevScale;
+            const worldY = (sy - treemapCamera.offsetY) / prevScale;
+            treemapCamera.scale = nextScale;
+            treemapCamera.offsetX = sx - worldX * nextScale;
+            treemapCamera.offsetY = sy - worldY * nextScale;
+            clampTreemapCamera();
+            updateTreemapZoomLabel();
+            drawCanvasState();
+            if (treemapCamera.scale < treemapCamera.fitScale - 1e-6) {
+                scheduleTreemapFitBounce();
+            } else if (treemapCamera.bounceTimer) {
+                clearTimeout(treemapCamera.bounceTimer);
+                treemapCamera.bounceTimer = null;
+            }
+        }
+
+        function zoomToScreenRect(x0, y0, x1, y1) {
+            const left = Math.min(x0, x1);
+            const right = Math.max(x0, x1);
+            const top = Math.min(y0, y1);
+            const bottom = Math.max(y0, y1);
+            const boxW = right - left;
+            const boxH = bottom - top;
+            if (boxW < 8 || boxH < 8) return;
+
+            const worldLeft = (left - treemapCamera.offsetX) / treemapCamera.scale;
+            const worldTop = (top - treemapCamera.offsetY) / treemapCamera.scale;
+            const worldRight = (right - treemapCamera.offsetX) / treemapCamera.scale;
+            const worldBottom = (bottom - treemapCamera.offsetY) / treemapCamera.scale;
+            const worldBoxW = Math.max(1e-5, worldRight - worldLeft);
+            const worldBoxH = Math.max(1e-5, worldBottom - worldTop);
+            const view = getTreemapCanvasSize();
+            const viewW = Math.max(1, view.width);
+            const viewH = Math.max(1, view.height);
+            const newScale = Math.max(
+                treemapCamera.minScale,
+                Math.min(treemapCamera.maxScale, Math.min(viewW / worldBoxW, viewH / worldBoxH))
+            );
+            const worldCenterX = (worldLeft + worldRight) * 0.5;
+            const worldCenterY = (worldTop + worldBottom) * 0.5;
+            const newOffsetX = viewW * 0.5 - worldCenterX * newScale;
+            const newOffsetY = viewH * 0.5 - worldCenterY * newScale;
+            animateTreemapCameraTo(newScale, newOffsetX, newOffsetY, 320);
+        }
+
+        function updateTreemapCursorClass() {
+            const canvas = document.getElementById("treemap-canvas");
+            if (!canvas) return;
+            canvas.classList.remove("panning", "selecting");
+            if (treemapInteraction.mode === "pan") canvas.classList.add("panning");
+            else if (treemapInteraction.mode === "box-zoom" || treemapInteraction.ctrlHeld) {
+                canvas.classList.add("selecting");
+            }
+        }
+
+        function updateTreemapSelectionBox(clientX0, clientY0, clientX1, clientY1) {
+            const box = document.getElementById("treemap-selection-box");
+            if (!box) return;
+            const left = Math.min(clientX0, clientX1);
+            const top = Math.min(clientY0, clientY1);
+            const width = Math.abs(clientX1 - clientX0);
+            const height = Math.abs(clientY1 - clientY0);
+            box.style.display = "block";
+            box.style.left = `${left}px`;
+            box.style.top = `${top}px`;
+            box.style.width = `${width}px`;
+            box.style.height = `${height}px`;
+        }
+
+        function hideTreemapSelectionBox() {
+            const box = document.getElementById("treemap-selection-box");
+            if (box) box.style.display = "none";
+        }
+
+        function onTreemapCameraWindowMouseMove(e) {
+            if (treemapInteraction.mode === "pan") {
+                const screen = clientToCanvasScreen(e.clientX, e.clientY);
+                const dx = screen.x - treemapInteraction.lastScreenX;
+                const dy = screen.y - treemapInteraction.lastScreenY;
+                if (Math.abs(e.clientX - treemapInteraction.startClientX) > TREEMAP_PAN_CLICK_PX
+                    || Math.abs(e.clientY - treemapInteraction.startClientY) > TREEMAP_PAN_CLICK_PX) {
+                    treemapInteraction.didDrag = true;
+                }
+                treemapCamera.offsetX += dx;
+                treemapCamera.offsetY += dy;
+                treemapInteraction.lastScreenX = screen.x;
+                treemapInteraction.lastScreenY = screen.y;
+                treemapInteraction.lastClientX = e.clientX;
+                treemapInteraction.lastClientY = e.clientY;
+                clampTreemapCamera();
+                drawCanvasState();
+            } else if (treemapInteraction.mode === "box-zoom") {
+                const screen = clientToCanvasScreen(e.clientX, e.clientY);
+                treemapInteraction.lastScreenX = screen.x;
+                treemapInteraction.lastScreenY = screen.y;
+                treemapInteraction.lastClientX = e.clientX;
+                treemapInteraction.lastClientY = e.clientY;
+                if (Math.abs(e.clientX - treemapInteraction.startClientX) > TREEMAP_PAN_CLICK_PX
+                    || Math.abs(e.clientY - treemapInteraction.startClientY) > TREEMAP_PAN_CLICK_PX) {
+                    treemapInteraction.didDrag = true;
+                }
+                updateTreemapSelectionBox(
+                    treemapInteraction.startClientX,
+                    treemapInteraction.startClientY,
+                    e.clientX,
+                    e.clientY
+                );
+            }
+        }
+
+        function onTreemapCameraWindowMouseUp(e) {
+            if (treemapInteraction.mode === "box-zoom") {
+                const sx0 = treemapInteraction.startScreenX;
+                const sy0 = treemapInteraction.startScreenY;
+                const screen = clientToCanvasScreen(e.clientX, e.clientY);
+                treemapInteraction.mode = "none";
+                hideTreemapSelectionBox();
+                updateTreemapCursorClass();
+                if (treemapInteraction.didDrag) {
+                    suppressTreemapClick = true;
+                    zoomToScreenRect(sx0, sy0, screen.x, screen.y);
+                }
+            } else if (treemapInteraction.mode === "pan") {
+                if (treemapInteraction.didDrag) suppressTreemapClick = true;
+                treemapInteraction.mode = "none";
+                updateTreemapCursorClass();
+            }
+        }
+
+        function onTreemapCameraWindowBlur() {
+            treemapInteraction.ctrlHeld = false;
+            if (treemapInteraction.mode === "box-zoom") hideTreemapSelectionBox();
+            treemapInteraction.mode = "none";
+            updateTreemapCursorClass();
+        }
+
+        function bindTreemapCameraWindowHandlersOnce() {
+            if (treemapInteraction.windowHandlersBound) return;
+            treemapInteraction.windowHandlersBound = true;
+            window.addEventListener("mousemove", onTreemapCameraWindowMouseMove);
+            window.addEventListener("mouseup", onTreemapCameraWindowMouseUp);
+            window.addEventListener("blur", onTreemapCameraWindowBlur);
+        }
+
+        function bindTreemapCameraHandlers(canvas) {
+            if (!canvas) return;
+            bindTreemapCameraWindowHandlersOnce();
+            if (treemapInteraction.handlersBound) return;
+            treemapInteraction.handlersBound = true;
+
+            canvas.addEventListener("wheel", (e) => {
+                e.preventDefault();
+                const screen = clientToCanvasScreen(e.clientX, e.clientY);
+                const delta = Math.max(-120, Math.min(120, e.deltaY));
+                const zoomFactor = Math.exp(-delta * 0.0022);
+                zoomAroundScreenPoint(screen.x, screen.y, zoomFactor);
+            }, { passive: false });
+
+            canvas.addEventListener("mousedown", (e) => {
+                if (e.button !== 0) return;
+                stopTreemapCameraAnimation();
+                hideFloatingTooltip();
+                const screen = clientToCanvasScreen(e.clientX, e.clientY);
+                const useBoxZoom = e.ctrlKey || e.metaKey || treemapInteraction.ctrlHeld;
+                treemapInteraction.startScreenX = screen.x;
+                treemapInteraction.startScreenY = screen.y;
+                treemapInteraction.lastScreenX = screen.x;
+                treemapInteraction.lastScreenY = screen.y;
+                treemapInteraction.startClientX = e.clientX;
+                treemapInteraction.startClientY = e.clientY;
+                treemapInteraction.lastClientX = e.clientX;
+                treemapInteraction.lastClientY = e.clientY;
+                treemapInteraction.didDrag = false;
+                if (useBoxZoom) {
+                    treemapInteraction.mode = "box-zoom";
+                    updateTreemapCursorClass();
+                    updateTreemapSelectionBox(e.clientX, e.clientY, e.clientX, e.clientY);
+                } else {
+                    treemapInteraction.mode = "pan";
+                    updateTreemapCursorClass();
+                }
+            });
+        }
+
         function hitTestTreemap(x, y) {
             for (let i = currentDrawnNodes.length - 1; i >= 0; i--) {
                 const n = currentDrawnNodes[i];
@@ -4280,16 +4748,15 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         function onCanvasMouseMove(event) {
             const canvas = document.getElementById("treemap-canvas");
             if (!canvas) return;
-            const rect = canvas.getBoundingClientRect();
-            
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
-            const found = resolveTreemapHoverTarget(x, y);
+            if (treemapInteraction.mode === "pan" || treemapInteraction.mode === "box-zoom") return;
 
-            // No magnifying / cursor change on title or entity hover.
-            canvas.style.cursor = "default";
+            const screen = clientToCanvasScreen(event.clientX, event.clientY);
+            const world = screenToWorld(screen.x, screen.y);
+            const found = resolveTreemapHoverTarget(world.x, world.y);
 
-            const titleHit = !!(found && isTreemapTitleHit(found, x, y));
+            updateTreemapCursorClass();
+
+            const titleHit = !!(found && isTreemapTitleHit(found, world.x, world.y));
             // Highlight border for title blocks and selectable entities (same white stroke).
             const shouldHighlight = !!(found && (titleHit || isTreemapTooltipEntity(found.data)));
 
@@ -4312,6 +4779,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         }
 
         function onCanvasMouseOut() {
+            if (treemapInteraction.mode === "pan" || treemapInteraction.mode === "box-zoom") return;
             if (lastHoveredNode !== null) {
                 lastHoveredNode = null;
                 drawCanvasState();
@@ -4320,12 +4788,15 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         }
 
         function onCanvasClick(event) {
+            if (suppressTreemapClick) {
+                suppressTreemapClick = false;
+                return;
+            }
             const canvas = document.getElementById("treemap-canvas");
             if (!canvas) return;
-            const rect = canvas.getBoundingClientRect();
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
-            const found = resolveTreemapHoverTarget(x, y);
+            const screen = clientToCanvasScreen(event.clientX, event.clientY);
+            const world = screenToWorld(screen.x, screen.y);
+            const found = resolveTreemapHoverTarget(world.x, world.y);
 
             if (!found) return;
             hideFloatingTooltip();
@@ -4342,10 +4813,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         function onCanvasDblClick(event) {
             const canvas = document.getElementById("treemap-canvas");
             if (!canvas) return;
-            const rect = canvas.getBoundingClientRect();
-            const x = event.clientX - rect.left;
-            const y = event.clientY - rect.top;
-            const found = resolveTreemapHoverTarget(x, y);
+            const screen = clientToCanvasScreen(event.clientX, event.clientY);
+            const world = screenToWorld(screen.x, screen.y);
+            const found = resolveTreemapHoverTarget(world.x, world.y);
 
             if (!found) return;
             hideFloatingTooltip();
@@ -4355,8 +4825,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (!hasChildren || found.depth <= 0) return;
 
             const isFolderGroup = !isSelectableTreemapEntity(found.data);
-            const titleHit = isTreemapTitleHit(found, x, y);
-            // Double-click title or folder/group body zooms in.
+            const titleHit = isTreemapTitleHit(found, world.x, world.y);
+            // Double-click title or folder/group body zooms in (hierarchy drill).
             if (!(titleHit || isFolderGroup)) return;
             if (diskNode) zoomToNode(diskNode, null, true, false);
         }
@@ -4383,6 +4853,23 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 canvas.addEventListener("click", onCanvasClick);
                 canvas.addEventListener("dblclick", onCanvasDblClick);
                 container.appendChild(canvas);
+                treemapInteraction.handlersBound = false;
+            }
+            bindTreemapCameraHandlers(canvas);
+
+            // Only reset camera when hierarchy drill target or canvas size changes —
+            // clicking tiles (inspect/highlight) must preserve zoom/pan.
+            const layoutKey = (typeof hierarchyExpandKey === "function")
+                ? hierarchyExpandKey(node)
+                : String((node && node.data && node.data.name) || "");
+            const sizeChanged = Math.abs(treemapWorld.width - width) > 0.5
+                || Math.abs(treemapWorld.height - height) > 0.5;
+            const hierarchyChanged = treemapCamera.layoutKey !== layoutKey;
+            treemapWorld.width = width;
+            treemapWorld.height = height;
+            if (hierarchyChanged || sizeChanged) {
+                resetTreemapCamera(false);
+                treemapCamera.layoutKey = layoutKey;
             }
 
             const localRoot = d3.hierarchy(node.data)
@@ -4456,11 +4943,17 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             canvas.style.height = `${height}px`;
             
             const ctx = canvas.getContext("2d");
-            ctx.scale(dpr, dpr);
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.clearRect(0, 0, width, height);
             // Flat divider background (shows through gutters between tiles / under titles).
             ctx.fillStyle = "#0f172a";
             ctx.fillRect(0, 0, width, height);
+
+            const camScale = treemapCamera.scale || 1;
+            const invS = 1 / camScale;
+            ctx.save();
+            ctx.translate(treemapCamera.offsetX, treemapCamera.offsetY);
+            ctx.scale(camScale, camScale);
 
             currentDrawnNodes.forEach(d => {
                 const w = Math.max(0, d.x1 - d.x0);
@@ -4550,23 +5043,23 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 if (isPrimarySelected) {
                     ctx.fillStyle = "rgba(255, 255, 255, 0.12)";
                     ctx.fillRect(d.x0, d.y0, w, h);
-                    ctx.lineWidth = 2;
+                    ctx.lineWidth = 2 * invS;
                     ctx.strokeStyle = "#22d3ee";
-                    ctx.strokeRect(d.x0 + 0.5, d.y0 + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+                    ctx.strokeRect(d.x0 + 0.5 * invS, d.y0 + 0.5 * invS, Math.max(0, w - invS), Math.max(0, h - invS));
                 } else if (isHighlight) {
                     ctx.fillStyle = "rgba(251, 191, 36, 0.10)";
                     ctx.fillRect(d.x0, d.y0, w, h);
-                    ctx.lineWidth = 1.5;
+                    ctx.lineWidth = 1.5 * invS;
                     ctx.strokeStyle = "#fbbf24";
-                    ctx.strokeRect(d.x0 + 0.5, d.y0 + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+                    ctx.strokeRect(d.x0 + 0.5 * invS, d.y0 + 0.5 * invS, Math.max(0, w - invS), Math.max(0, h - invS));
                 } else if (containsChainVDisk && selectedNodeSignature && selectedNodeSignature.type === "chain_hierarchy") {
-                    ctx.lineWidth = 1.5;
+                    ctx.lineWidth = 1.5 * invS;
                     ctx.strokeStyle = "#fbbf24";
-                    ctx.strokeRect(d.x0 + 0.5, d.y0 + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+                    ctx.strokeRect(d.x0 + 0.5 * invS, d.y0 + 0.5 * invS, Math.max(0, w - invS), Math.max(0, h - invS));
                 } else {
-                    ctx.lineWidth = 1;
+                    ctx.lineWidth = 1 * invS;
                     ctx.strokeStyle = d.children ? "rgba(255, 255, 255, 0.28)" : "rgba(15, 23, 42, 0.55)";
-                    ctx.strokeRect(d.x0 + 0.5, d.y0 + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+                    ctx.strokeRect(d.x0 + 0.5 * invS, d.y0 + 0.5 * invS, Math.max(0, w - invS), Math.max(0, h - invS));
                 }
 
                 // Draw labels even on smaller tiles; progressive disclosure handles overflow.
@@ -4659,10 +5152,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 ctx.shadowBlur = 0;
                 ctx.shadowColor = "transparent";
                 ctx.strokeStyle = themeColors.hoverHighlight || "#ffffff";
-                ctx.lineWidth = 1.5;
-                ctx.strokeRect(d.x0 + 0.5, d.y0 + 0.5, Math.max(0, w - 1), Math.max(0, h - 1));
+                ctx.lineWidth = 1.5 * invS;
+                ctx.strokeRect(d.x0 + 0.5 * invS, d.y0 + 0.5 * invS, Math.max(0, w - invS), Math.max(0, h - invS));
                 ctx.restore();
             }
+            ctx.restore(); // end camera transform
         }
 
         function showFloatingTooltip(event, d) {
@@ -4675,7 +5169,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const isVmGroup = info.name && String(info.name).startsWith("VM:");
             const isVgGroup = info.name && String(info.name).startsWith("VG:");
 
-            let html = `<div class="font-bold text-sky-400 border-b border-slate-700 pb-1 mb-1 break-all">${getDisplayNodeName(info)}</div>`;
+            let html = `<div class="font-bold text-sky-400 border-b border-slate-700 pb-1 mb-1 break-all">${escapeHtml(getDisplayNodeName(info, { full: true }))}</div>`;
 
             if (info.is_partial_extents_block) {
                 html += `
