@@ -56,6 +56,8 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
 4. Use treemap selection, inspector, search, and legend filters to investigate usage and shared storage behavior.
 5. Open http://ipaddress:8000/goaccess to see who hit the app URL (unique visitors, user-agents, requested paths).
 
+Full UI walkthrough (layout, zoom, search, inspector, legend): [docs/UI_GUIDE.md](docs/UI_GUIDE.md).
+
 ## Notes
 
 - Shared storage estimates depend on available curator and chain logs.

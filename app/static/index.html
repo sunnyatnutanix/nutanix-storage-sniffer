@@ -253,6 +253,83 @@
             white-space: nowrap;
         }
 
+        /* Timeline overview scrubber: track = full absolute domain; dots = bar positions */
+        #timeline-hscroll {
+            position: absolute;
+            bottom: 4px;
+            height: 16px;
+            z-index: 20;
+            overflow: hidden;
+            background: rgba(15, 23, 42, 0.92);
+            border: 1px solid rgba(51, 65, 85, 0.95);
+            border-radius: 8px;
+            box-sizing: border-box;
+            cursor: pointer;
+            user-select: none;
+        }
+        #timeline-hscroll.hidden {
+            display: none;
+        }
+        #timeline-hscroll-track {
+            position: relative;
+            width: 100%;
+            height: 100%;
+        }
+        #timeline-hscroll-dots {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+        }
+        .timeline-hscroll-dot {
+            position: absolute;
+            top: 50%;
+            width: 5px;
+            height: 5px;
+            margin-left: -2.5px;
+            margin-top: -2.5px;
+            border-radius: 50%;
+            background: #94a3b8;
+            box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.8);
+        }
+        #timeline-hscroll-handle {
+            position: absolute;
+            top: 2px;
+            bottom: 2px;
+            min-width: 14px;
+            border-radius: 5px;
+            background: rgba(34, 211, 238, 0.18);
+            border: 1px solid rgba(34, 211, 238, 0.35);
+            box-sizing: border-box;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+        }
+        #timeline-hscroll:hover #timeline-hscroll-handle,
+        #timeline-hscroll.is-dragging #timeline-hscroll-handle {
+            opacity: 1;
+            pointer-events: auto;
+            background: rgba(34, 211, 238, 0.42);
+            border-color: rgba(34, 211, 238, 0.95);
+            cursor: grab;
+            box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+        }
+        #timeline-hscroll.is-dragging #timeline-hscroll-handle {
+            cursor: grabbing;
+        }
+        #timeline-hscroll-handle::before,
+        #timeline-hscroll-handle::after {
+            content: "";
+            position: absolute;
+            top: 3px;
+            bottom: 3px;
+            width: 2px;
+            border-radius: 1px;
+            background: rgba(226, 232, 240, 0.85);
+            opacity: 0.9;
+        }
+        #timeline-hscroll-handle::before { left: 4px; }
+        #timeline-hscroll-handle::after { right: 4px; }
+
         /* Make datetime-local calendar trigger visible on dark backgrounds */
         input[type="datetime-local"].time-dt-input {
             color-scheme: dark;
@@ -449,7 +526,7 @@
                     <input type="color" id="picker-thickProv" onchange="updateColorFromPicker('thickProv', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
                 </div>
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
-                    <span class="text-slate-300 font-medium">Active Chain Highlight</span>
+                    <span class="text-slate-300 font-medium">Selected</span>
                     <input type="color" id="picker-activeChain" onchange="updateColorFromPicker('activeChain', this.value)" class="w-8 h-7 bg-transparent cursor-pointer rounded">
                 </div>
                 <div class="flex items-center justify-between p-2 bg-slate-950/60 rounded border border-slate-800">
@@ -705,6 +782,12 @@
                 <div id="treemap" class="w-full h-full relative">
                     <!-- HTML5 Canvas -->
                 </div>
+                <div id="timeline-hscroll" class="hidden" title="Timeline overview — dots mark bars; hover for handle, drag to pan">
+                    <div id="timeline-hscroll-track">
+                        <div id="timeline-hscroll-dots"></div>
+                        <div id="timeline-hscroll-handle"></div>
+                    </div>
+                </div>
             </div>
         </div>
     </div>
@@ -837,7 +920,7 @@
         };
         const treemapWorld = { width: 1, height: 1 };
         const treemapInteraction = {
-            mode: "none", // none | pan | box-zoom
+            mode: "none", // none | pan | box-zoom | timeline-pan
             startScreenX: 0,
             startScreenY: 0,
             lastScreenX: 0,
@@ -850,6 +933,28 @@
             didDrag: false,
             handlersBound: false,
             windowHandlersBound: false,
+        };
+        // Chain-block drill-down: treemap ↔ creation-time bar chart (demo-inspired).
+        const chainTimelineView = {
+            mode: "treemap", // treemap | barchart
+            chainKey: null,
+            k: 1,
+            tx: 0,
+            switchBtn: null, // {x0,y0,x1,y1} in layout/world coords
+            bars: [],
+            plot: null, // {x0,y0,x1,y1,t0,t1,maxY,granularity}
+            hoverBar: null,
+            hScrollBound: false,
+            hScrollDragging: false,
+            hScrollDragOriginX: 0,
+            hScrollDragOriginTx: 0,
+        };
+        const TIMELINE_USEC = {
+            minute: 60 * 1e6,
+            hour: 3600 * 1e6,
+            day: 86400 * 1e6,
+            week: 7 * 86400 * 1e6,
+            month: 30 * 86400 * 1e6,
         };
         let suppressTreemapClick = false;
         const TREEMAP_PAN_CLICK_PX = 5;
@@ -1366,6 +1471,24 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             ctx.fillText(text, x, y);
         }
 
+        // Chain title "5-3-uuid...": leading N-N- counts use Shared Storage legend color.
+        function drawChainTitleLabel(ctx, titleText, x, y, labelFill) {
+            const text = String(titleText || "");
+            const match = text.match(/^(\d+-\d+-)([\s\S]*)$/) || text.match(/^(\d+-)([\s\S]*)$/);
+            const countFill = themeColors.sharedClone || "#00aabf";
+            if (!match) {
+                drawTreemapLabel(ctx, text, x, y, { fill: labelFill });
+                return;
+            }
+            const prefix = match[1];
+            const rest = match[2];
+            drawTreemapLabel(ctx, prefix, x, y, { fill: countFill });
+            if (rest) {
+                const prefixW = ctx.measureText(prefix).width;
+                drawTreemapLabel(ctx, rest, x + prefixW, y, { fill: labelFill });
+            }
+        }
+
         // Fit a single-line label into maxWidth; empty string if even an ellipsis won't fit.
         function ellipsizeTreemapText(ctx, text, maxWidth) {
             const raw = String(text || "");
@@ -1562,7 +1685,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 { key: "liveVdisks", label: "Live vDisks" },
                 { key: "explicitReserve", label: "Reserved Available Space" },
                 { key: "thickProv", label: "Thick Provisioned" },
-                { key: "activeChain", label: "Active Chain" },
+                { key: "activeChain", label: "Selected" },
                 { key: "partialExtents", label: "Partial Extents" },
                 { key: "totalGarbage", label: "Total Garbage w/o PEG" },
             ];
@@ -1587,7 +1710,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 liveVdisks: "Live vDisks",
                 explicitReserve: "Reserved Available Space",
                 thickProv: "Thick Provisioned",
-                activeChain: "Active Chain",
+                activeChain: "Selected",
                 partialExtents: "Partial Extents",
                 totalGarbage: "Total Garbage w/o PEG",
             };
@@ -3296,6 +3419,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             treemapCamera.layoutKey = null;
             hideTreemapSelectionBox();
             resetTreemapCamera(false);
+            resetChainTimelineView(true);
 
             const treeInner = document.getElementById("hierarchy-tree-inner");
             if (treeInner) {
@@ -3592,6 +3716,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function chainBlockMemberCount(data) {
             if (!data) return 0;
+            if (Number.isFinite(Number(data.member_chain_count)) && Number(data.member_chain_count) > 0) {
+                return Number(data.member_chain_count);
+            }
             if (Array.isArray(data.member_chain_ids) && data.member_chain_ids.length > 0) {
                 return data.member_chain_ids.length;
             }
@@ -3600,32 +3727,32 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return 0;
         }
 
-        // Title / hierarchy label for chain tiles: "5-f08cf149..." or full UUID when opts.full.
+        function chainBlockSnapshotCount(data) {
+            if (!data) return 0;
+            if (Number.isFinite(Number(data.snapshot_vdisk_count))) {
+                return Math.max(0, Number(data.snapshot_vdisk_count));
+            }
+            return 0;
+        }
+
+        // Title / hierarchy label for chain tiles: "5-3-f08cf149..." or full UUID when opts.full.
+        // First N = member chains in family; second N = Immutable/ImmutableSnapshot vdisks in this chain.
         function chainBlockTitleLabel(data, opts) {
             if (!data) return "n/a";
             const preferFull = !!(opts && opts.full);
             const rawName = String(data.name || "").trim();
             const chainId = String(data.chain_id || data.root_chain_id || "").trim();
             const uuidSource = isUuidString(rawName) ? rawName : (isUuidString(chainId) ? chainId : "");
-            const count = chainBlockMemberCount(data);
+            const chainCount = chainBlockMemberCount(data);
+            const snapCount = chainBlockSnapshotCount(data);
             const uuidPart = uuidSource
                 ? (preferFull ? uuidSource : shortUuidLabel(uuidSource))
                 : "";
-            if (uuidPart && count > 0) {
-                return `${count}-${uuidPart}`;
+            if (uuidPart && chainCount > 0) {
+                return `${chainCount}-${snapCount}-${uuidPart}`;
             }
             if (preferFull) return rawName || chainId || "n/a";
             return shortUuidLabel(rawName || chainId || "n/a");
-        }
-
-        // Hierarchy: use full UUID when the row has enough horizontal room.
-        function resolveHierarchyChainLabel(data, availablePx) {
-            const full = chainBlockTitleLabel(data, { full: true });
-            const short = chainBlockTitleLabel(data, { full: false });
-            if (!full || full === short) return short;
-            // text-xs sans ≈ 6.6px/char; leave a little slack.
-            const needPx = full.length * 6.6;
-            return (availablePx > 0 && needPx <= availablePx) ? full : short;
         }
 
         function isChainBlockTitleNode(data) {
@@ -3733,7 +3860,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 hasChildren,
                 isExpanded,
                 icon: getNodeIcon(d3Node),
-                name: getDisplayNodeName(d3Node.data),
+                name: getDisplayNodeName(d3Node.data, { full: true }),
                 size: displaySize,
             });
 
@@ -3752,7 +3879,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 inner.id = "hierarchy-tree-inner";
                 container.appendChild(inner);
                 container.onscroll = () => paintVirtualTree();
-                // Clear treemap hover border when leaving the hierarchy panel.
+                // Clear treemap hover border + floating tooltip when leaving the hierarchy panel.
                 container.onmouseleave = () => setHierarchyTreemapHover(null);
             }
             return inner;
@@ -3893,29 +4020,27 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             el.style.transform = `translateY(${index * TREE_ROW_HEIGHT}px)`;
             el.style.paddingLeft = `${row.depth * 14 + 8}px`;
             el.dataset.expandKey = row.expandKey;
-            if (zoomable) el.title = "Double-click to zoom into treemap";
+            const showFloatTip = isTreemapTooltipEntity(d3Node.data);
+            // Avoid native browser title competing with the floating tooltip for vdisk/chain rows.
+            if (zoomable && !showFloatTip) el.title = "Double-click to zoom into treemap";
             if (d3Node.data.is_chain_hierarchy_node) {
                 el.dataset.chainRow = "1";
                 el.dataset.chainId = String(d3Node.data.chain_id || "");
             }
             if (d3Node.data.is_unmapped_chain_folder) el.dataset.unmappedFolder = "1";
 
-            const treeContainer = document.getElementById("hierarchy-tree-container");
-            const sizeColApprox = Math.max(48, String(row.size || "").length * 6.5 + 8);
-            const chromePx = row.depth * 14 + 8 + 16 + 22 + sizeColApprox + 12;
-            const nameAvailPx = Math.max(40, (treeContainer ? treeContainer.clientWidth : 240) - chromePx);
+            // Always feed the full chain UUID; CSS truncate (… ) decides visible length.
             const isChainLabel = isChainBlockTitleNode(d3Node.data);
             const displayName = isChainLabel
-                ? resolveHierarchyChainLabel(d3Node.data, nameAvailPx)
-                : row.name;
-            const fullChainName = isChainLabel
                 ? chainBlockTitleLabel(d3Node.data, { full: true })
-                : "";
-            const nameTitle = isChainLabel
-                ? ` title="${escapeHtml(fullChainName || d3Node.data.chain_id || d3Node.data.name || "")}"`
-                : (d3Node.data.is_chain_hierarchy_node
-                    ? ` title="${escapeHtml(d3Node.data.chain_id || d3Node.data.name || "")}"`
-                    : "");
+                : row.name;
+            const nameTitle = showFloatTip
+                ? ""
+                : (isChainLabel
+                    ? ` title="${escapeHtml(displayName || d3Node.data.chain_id || d3Node.data.name || "")}"`
+                    : (d3Node.data.is_chain_hierarchy_node
+                        ? ` title="${escapeHtml(d3Node.data.chain_id || d3Node.data.name || "")}"`
+                        : ""));
 
             el.innerHTML = `
                 <button type="button" class="caret-btn w-4 h-4 flex items-center justify-center mr-1 text-slate-400 hover:text-white transition-transform flex-shrink-0 ${row.hasChildren ? "" : "invisible"}">
@@ -3924,7 +4049,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     </svg>
                 </button>
                 <span class="mr-1.5 text-sm flex-shrink-0">${row.icon}</span>
-                <span class="name flex-1 truncate group-hover:text-sky-300 font-medium"${nameTitle}>${escapeHtml(displayName)}</span>
+                <span class="name flex-1 min-w-0 truncate group-hover:text-sky-300 font-medium"${nameTitle}>${escapeHtml(displayName)}</span>
                 <span class="size text-[10px] font-mono text-slate-400 ml-1 flex-shrink-0">${escapeHtml(row.size)}</span>
             `;
 
@@ -3936,7 +4061,10 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 };
             }
 
-            el.onmouseenter = () => setHierarchyTreemapHover(d3Node);
+            el.onmouseenter = (e) => setHierarchyTreemapHover(d3Node, e);
+            el.onmousemove = (e) => {
+                if (showFloatTip) moveFloatingTooltip(e);
+            };
 
             el.onclick = (e) => {
                 e.stopPropagation();
@@ -4076,6 +4204,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             }
 
             currentHierarchyNode = targetNode;
+            // Hierarchy drill away from a chain block → drop timeline bar mode.
+            syncChainTimelineContext(targetNode);
             updateBreadcrumbs(targetNode);
             inspectNode(targetNode);
             syncTreeHighlight(targetNode);
@@ -4334,12 +4464,18 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return null;
         }
 
-        function setHierarchyTreemapHover(d3Node) {
+        function setHierarchyTreemapHover(d3Node, event) {
             const drawn = d3Node ? findDrawnNodeForHierarchyHover(d3Node) : null;
-            if (drawn === lastHoveredNode) return;
-            lastHoveredNode = drawn;
-            hideFloatingTooltip();
-            drawCanvasState();
+            if (drawn !== lastHoveredNode) {
+                lastHoveredNode = drawn;
+                drawCanvasState();
+            }
+            // Same floating tooltip as treemap entity hover (vdisk, chain, etc.).
+            if (d3Node && isTreemapTooltipEntity(d3Node.data) && event) {
+                showFloatingTooltip(event, d3Node);
+            } else {
+                hideFloatingTooltip();
+            }
         }
 
         // Map an inspector Chain Hierarchy row to the drawn treemap tile for that chain.
@@ -4393,7 +4529,15 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
         function updateTreemapZoomLabel() {
             const el = document.getElementById("treemap-zoom-label");
-            if (el) el.textContent = `${treemapCamera.scale.toFixed(2)}×`;
+            if (!el) return;
+            if (isChainTimelineBarMode()) {
+                const gran = (chainTimelineView.plot && chainTimelineView.plot.granularity) || "month";
+                el.textContent = `${(chainTimelineView.k || 1).toFixed(1)}× · ${gran}`;
+                el.title = `Timeline zoom (min unit 1 minute; slots: ${timelineGranularityLabel(gran)})`;
+            } else {
+                el.textContent = `${treemapCamera.scale.toFixed(2)}×`;
+                el.title = "Camera zoom";
+            }
         }
 
         function stopTreemapCameraAnimation() {
@@ -4461,6 +4605,10 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             treemapCamera.scale = treemapCamera.fitScale;
             treemapCamera.offsetX = 0;
             treemapCamera.offsetY = 0;
+            if (isChainTimelineBarMode()) {
+                chainTimelineView.k = 1;
+                chainTimelineView.tx = 0;
+            }
             updateTreemapZoomLabel();
             updateTreemapCursorClass();
             if (redraw) drawCanvasState();
@@ -4600,7 +4748,22 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         }
 
         function onTreemapCameraWindowMouseMove(e) {
-            if (treemapInteraction.mode === "pan") {
+            if (treemapInteraction.mode === "timeline-pan") {
+                const screen = clientToCanvasScreen(e.clientX, e.clientY);
+                const dx = screen.x - treemapInteraction.lastScreenX;
+                if (Math.abs(e.clientX - treemapInteraction.startClientX) > TREEMAP_PAN_CLICK_PX
+                    || Math.abs(e.clientY - treemapInteraction.startClientY) > TREEMAP_PAN_CLICK_PX) {
+                    treemapInteraction.didDrag = true;
+                }
+                chainTimelineView.tx += dx;
+                const plot = chainTimelineView.plot;
+                if (plot) clampChainTimelinePan(plot.x0, plot.x1);
+                treemapInteraction.lastScreenX = screen.x;
+                treemapInteraction.lastScreenY = screen.y;
+                treemapInteraction.lastClientX = e.clientX;
+                treemapInteraction.lastClientY = e.clientY;
+                drawCanvasState();
+            } else if (treemapInteraction.mode === "pan") {
                 const screen = clientToCanvasScreen(e.clientX, e.clientY);
                 const dx = screen.x - treemapInteraction.lastScreenX;
                 const dy = screen.y - treemapInteraction.lastScreenY;
@@ -4647,7 +4810,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     suppressTreemapClick = true;
                     zoomToScreenRect(sx0, sy0, screen.x, screen.y);
                 }
-            } else if (treemapInteraction.mode === "pan") {
+            } else if (treemapInteraction.mode === "pan" || treemapInteraction.mode === "timeline-pan") {
                 if (treemapInteraction.didDrag) suppressTreemapClick = true;
                 treemapInteraction.mode = "none";
                 updateTreemapCursorClass();
@@ -4680,6 +4843,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 const screen = clientToCanvasScreen(e.clientX, e.clientY);
                 const delta = Math.max(-120, Math.min(120, e.deltaY));
                 const zoomFactor = Math.exp(-delta * 0.0022);
+                if (isChainTimelineBarMode()) {
+                    const world = screenToWorld(screen.x, screen.y);
+                    zoomChainTimelineAt(world.x, zoomFactor);
+                    return;
+                }
                 zoomAroundScreenPoint(screen.x, screen.y, zoomFactor);
             }, { passive: false });
 
@@ -4688,6 +4856,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 stopTreemapCameraAnimation();
                 hideFloatingTooltip();
                 const screen = clientToCanvasScreen(e.clientX, e.clientY);
+                const world = screenToWorld(screen.x, screen.y);
+                // Don't start pan/zoom when pressing the chain view switch.
+                if (hitChainTimelineSwitch(world.x, world.y)) return;
                 const useBoxZoom = e.ctrlKey || e.metaKey || treemapInteraction.ctrlHeld;
                 treemapInteraction.startScreenX = screen.x;
                 treemapInteraction.startScreenY = screen.y;
@@ -4698,6 +4869,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 treemapInteraction.lastClientX = e.clientX;
                 treemapInteraction.lastClientY = e.clientY;
                 treemapInteraction.didDrag = false;
+                if (isChainTimelineBarMode()) {
+                    treemapInteraction.mode = "timeline-pan";
+                    updateTreemapCursorClass();
+                    return;
+                }
                 if (useBoxZoom) {
                     treemapInteraction.mode = "box-zoom";
                     updateTreemapCursorClass();
@@ -4748,10 +4924,44 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         function onCanvasMouseMove(event) {
             const canvas = document.getElementById("treemap-canvas");
             if (!canvas) return;
-            if (treemapInteraction.mode === "pan" || treemapInteraction.mode === "box-zoom") return;
+            if (treemapInteraction.mode === "pan" || treemapInteraction.mode === "box-zoom"
+                || treemapInteraction.mode === "timeline-pan") return;
 
             const screen = clientToCanvasScreen(event.clientX, event.clientY);
             const world = screenToWorld(screen.x, screen.y);
+
+            if (hitChainTimelineSwitch(world.x, world.y)) {
+                canvas.style.cursor = "pointer";
+                if (chainTimelineView.hoverBar || lastHoveredNode) {
+                    chainTimelineView.hoverBar = null;
+                    lastHoveredNode = null;
+                    hideFloatingTooltip();
+                    drawCanvasState();
+                }
+                return;
+            }
+
+            if (isChainTimelineBarMode()) {
+                const bar = hitChainTimelineBar(world.x, world.y);
+                canvas.style.cursor = bar ? "pointer" : "grab";
+                if (bar) {
+                    if (chainTimelineView.hoverBar !== bar) {
+                        chainTimelineView.hoverBar = bar;
+                        lastHoveredNode = bar.node;
+                        drawCanvasState();
+                        showFloatingTooltip(event, bar.node);
+                    } else {
+                        moveFloatingTooltip(event);
+                    }
+                } else if (chainTimelineView.hoverBar || lastHoveredNode) {
+                    chainTimelineView.hoverBar = null;
+                    lastHoveredNode = null;
+                    hideFloatingTooltip();
+                    drawCanvasState();
+                }
+                return;
+            }
+
             const found = resolveTreemapHoverTarget(world.x, world.y);
 
             updateTreemapCursorClass();
@@ -4779,9 +4989,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
         }
 
         function onCanvasMouseOut() {
-            if (treemapInteraction.mode === "pan" || treemapInteraction.mode === "box-zoom") return;
-            if (lastHoveredNode !== null) {
+            if (treemapInteraction.mode === "pan" || treemapInteraction.mode === "box-zoom"
+                || treemapInteraction.mode === "timeline-pan") return;
+            if (lastHoveredNode !== null || chainTimelineView.hoverBar) {
                 lastHoveredNode = null;
+                chainTimelineView.hoverBar = null;
                 drawCanvasState();
                 hideFloatingTooltip();
             }
@@ -4796,6 +5008,22 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (!canvas) return;
             const screen = clientToCanvasScreen(event.clientX, event.clientY);
             const world = screenToWorld(screen.x, screen.y);
+
+            if (hitChainTimelineSwitch(world.x, world.y)) {
+                hideFloatingTooltip();
+                toggleChainTimelineMode();
+                return;
+            }
+
+            if (isChainTimelineBarMode()) {
+                const bar = hitChainTimelineBar(world.x, world.y);
+                if (!bar) return;
+                hideFloatingTooltip();
+                inspectNode(bar.node);
+                syncTreeHighlight(bar.node);
+                return;
+            }
+
             const found = resolveTreemapHoverTarget(world.x, world.y);
 
             if (!found) return;
@@ -4867,9 +5095,13 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const hierarchyChanged = treemapCamera.layoutKey !== layoutKey;
             treemapWorld.width = width;
             treemapWorld.height = height;
+            syncChainTimelineContext(node);
             if (hierarchyChanged || sizeChanged) {
                 resetTreemapCamera(false);
                 treemapCamera.layoutKey = layoutKey;
+            }
+            if (isChainTimelineBarMode()) {
+                resetTreemapCamera(false);
             }
 
             const localRoot = d3.hierarchy(node.data)
@@ -4925,6 +5157,843 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return { textScale, innerGutter, titleBarHeight, titleGutter };
         }
 
+        function isTimelineContainerHostData(data) {
+            if (!data) return false;
+            if (data.vdisk_id !== undefined && data.vdisk_id !== null && String(data.vdisk_id).trim() !== "") {
+                return false;
+            }
+            const name = String(data.name || "");
+            if (name.startsWith("VM:") || name.startsWith("VG:") || name.startsWith("Used Space")) {
+                return false;
+            }
+            // Container folder: has container_id and is not a chain/vdisk leaf.
+            if (data.container_id === undefined || data.container_id === null
+                || String(data.container_id).trim() === "") {
+                return false;
+            }
+            if (data.is_mapped_exclusive_block || data.is_exclusive_storage_group
+                || data.is_shared_snapshots_block || data.is_chain_exclusive_node
+                || data.is_family_shared_clone_block || data.is_shared_clone_block
+                || data.is_shared_parent_vdisk || data.is_base_share_block
+                || data.is_non_exclusive_usage_block) {
+                return false;
+            }
+            return true;
+        }
+
+        // Drill-down hosts that may show the treemap ↔ timeline switch.
+        function isChainTimelineHostData(data) {
+            if (!data) return false;
+            // Chain exclusive / shared-snapshots block (existing).
+            if (data.is_mapped_exclusive_block || data.is_exclusive_storage_group
+                || data.is_shared_snapshots_block || data.is_chain_exclusive_node) {
+                return true;
+            }
+            // Shared Storage folder and its Snapshots / Files group.
+            if (data.is_shared_storage_group || data.is_shared_snapshots_group) {
+                return true;
+            }
+            const name = String(data.name || "");
+            if (name === "Shared Storage" || name === "Snapshots / Files" || name === "Shared Snapshots") {
+                return true;
+            }
+            if (name.startsWith("VM:") || name.startsWith("VG:")) return true;
+            if (name.startsWith("Used Space")) return true;
+            if (isTimelineContainerHostData(data)) return true;
+            return false;
+        }
+
+        function isChainTimelineSnapshotVdisk(data) {
+            if (!data) return false;
+            const vid = data.vdisk_id;
+            if (vid === undefined || vid === null || String(vid).trim() === "") return false;
+            if (data.is_non_exclusive_usage_block) return false;
+            if (data.is_snapshot === true) return true;
+            const mut = String(data.mutability_state ?? "").trim();
+            const mutLower = mut.toLowerCase();
+            return mut === "kImmutable" || mut === "kImmutableSnapshot"
+                || mutLower === "kimmutable" || mutLower === "kimmutablesnapshot"
+                || mutLower.includes("immutable");
+        }
+
+        function chainTimelineHasVdisks(node) {
+            if (!node) return false;
+            const nodes = typeof node.descendants === "function" ? node.descendants() : [node];
+            for (let i = 0; i < nodes.length; i++) {
+                const n = nodes[i];
+                if (!n || n === node || !n.data) continue;
+                if (isChainTimelineSnapshotVdisk(n.data)) return true;
+            }
+            return false;
+        }
+
+        function isChainTimelineActiveView() {
+            return !!(chainTimelineView.chainKey
+                && currentHierarchyNode
+                && isChainTimelineHostData(currentHierarchyNode.data)
+                && chainTimelineView.chainKey === hierarchyExpandKey(currentHierarchyNode));
+        }
+
+        function isChainTimelineBarMode() {
+            return isChainTimelineActiveView() && chainTimelineView.mode === "barchart";
+        }
+
+        function resetChainTimelineView(full = true) {
+            chainTimelineView.mode = "treemap";
+            chainTimelineView.k = 1;
+            chainTimelineView.tx = 0;
+            chainTimelineView.switchBtn = null;
+            chainTimelineView.bars = [];
+            chainTimelineView.plot = null;
+            chainTimelineView.hoverBar = null;
+            if (full) chainTimelineView.chainKey = null;
+            hideTimelineHScroll();
+        }
+
+        function syncChainTimelineContext(node) {
+            const eligible = !!(node && isChainTimelineHostData(node.data) && chainTimelineHasVdisks(node));
+            const key = eligible ? hierarchyExpandKey(node) : null;
+            if (key !== chainTimelineView.chainKey) {
+                // Leaving or entering a different chain block → force treemap.
+                resetChainTimelineView(false);
+                chainTimelineView.chainKey = key;
+            }
+            if (!eligible) resetChainTimelineView(true);
+        }
+
+        function toggleChainTimelineMode() {
+            if (!isChainTimelineActiveView()) return;
+            chainTimelineView.mode = chainTimelineView.mode === "barchart" ? "treemap" : "barchart";
+            chainTimelineView.k = 1;
+            chainTimelineView.tx = 0;
+            chainTimelineView.hoverBar = null;
+            if (chainTimelineView.mode === "barchart") {
+                resetTreemapCamera(false);
+            }
+            hideFloatingTooltip();
+            lastHoveredNode = null;
+            drawCanvasState();
+            updateTreemapZoomLabel();
+        }
+
+        function collectChainTimelineItems(rootNode) {
+            const items = [];
+            if (!rootNode) return items;
+            const seen = new Set();
+            const nodes = typeof rootNode.descendants === "function" ? rootNode.descendants() : [];
+            nodes.forEach((n) => {
+                if (!n || n === rootNode || !n.data) return;
+                if (!isChainTimelineSnapshotVdisk(n.data)) return;
+                const id = String(n.data.vdisk_id);
+                if (seen.has(id)) return;
+                seen.add(id);
+                const usecsRaw = n.data.vdisk_creation_time_usecs ?? n.data.creation_time_usecs;
+                const usecs = Number(usecsRaw);
+                // Keep exclusive=0 snapshots; bar chart draws a default-height stub for them.
+                const exclusive = Math.max(0, Number(getRealNodeSum(n)) || Number(n.data.real_bytes || 0) || 0);
+                items.push({
+                    node: n,
+                    id,
+                    usecs: (Number.isFinite(usecs) && usecs > 0) ? usecs : null,
+                    exclusive,
+                    color: getEntityColor(n.data) || themeColors.snapshots || "#a855f7",
+                });
+            });
+            return items;
+        }
+
+        function hitChainTimelineSwitch(wx, wy) {
+            const b = chainTimelineView.switchBtn;
+            if (!b) return false;
+            return wx >= b.x0 && wx <= b.x1 && wy >= b.y0 && wy <= b.y1;
+        }
+
+        function hitChainTimelineBar(wx, wy) {
+            const bars = chainTimelineView.bars || [];
+            for (let i = bars.length - 1; i >= 0; i--) {
+                const b = bars[i];
+                if (wx >= b.x0 && wx <= b.x1 && wy >= b.y0 && wy <= b.y1) return b;
+            }
+            return null;
+        }
+
+        function clampChainTimelinePan(plotLeft, plotRight) {
+            const k = Math.max(1, chainTimelineView.k || 1);
+            if (k <= 1 + 1e-6) {
+                chainTimelineView.tx = 0;
+                return;
+            }
+            // Keep zoomed domain covering the plot window (d3.zoom-style translateExtent).
+            const minTx = plotRight * (1 - k);
+            const maxTx = plotLeft * (1 - k);
+            chainTimelineView.tx = Math.min(maxTx, Math.max(minTx, chainTimelineView.tx));
+        }
+
+        function getTimelinePanExtents(plot) {
+            const k = Math.max(1, chainTimelineView.k || 1);
+            if (!plot || k <= 1 + 1e-6) {
+                return { minTx: 0, maxTx: 0, k: 1 };
+            }
+            return {
+                minTx: plot.x1 * (1 - k),
+                maxTx: plot.x0 * (1 - k),
+                k,
+            };
+        }
+
+        function hideTimelineHScroll() {
+            const el = document.getElementById("timeline-hscroll");
+            if (!el) return;
+            el.classList.add("hidden");
+            el.classList.remove("is-dragging");
+            chainTimelineView.hScrollDragging = false;
+        }
+
+        function timelineDomainProgress(usecs, plot) {
+            if (!plot) return 0;
+            const span = Math.max(1e-9, plot.t1 - plot.t0);
+            return Math.max(0, Math.min(1, (Number(usecs) - plot.t0) / span));
+        }
+
+        function setTimelineTxFromDomainProgress(progress) {
+            const plot = chainTimelineView.plot;
+            if (!plot) return;
+            const { minTx, maxTx, k } = getTimelinePanExtents(plot);
+            if (k <= 1.001) {
+                chainTimelineView.tx = 0;
+                return;
+            }
+            // `progress` = left edge of visible window as fraction of absolute domain [0..1].
+            const maxP = Math.max(1e-9, 1 - (1 / k));
+            const p = Math.max(0, Math.min(maxP, progress));
+            const t = p / maxP;
+            chainTimelineView.tx = maxTx - t * (maxTx - minTx);
+            clampChainTimelinePan(plot.x0, plot.x1);
+        }
+
+        function visibleTimelineDomainProgress(plot) {
+            if (!plot) return { start: 0, end: 1, win: 1 };
+            const visLeft = invertChainTimelineX(plot.x0, plot);
+            const visRight = invertChainTimelineX(plot.x1, plot);
+            const a = timelineDomainProgress(Math.min(visLeft, visRight), plot);
+            const b = timelineDomainProgress(Math.max(visLeft, visRight), plot);
+            const end = Math.max(a + 0.02, b);
+            return { start: a, end, win: end - a };
+        }
+
+        function bindTimelineHScrollOnce() {
+            if (chainTimelineView.hScrollBound) return;
+            const el = document.getElementById("timeline-hscroll");
+            const handle = document.getElementById("timeline-hscroll-handle");
+            if (!el || !handle) return;
+            chainTimelineView.hScrollBound = true;
+
+            const beginDrag = (clientX) => {
+                if (!isChainTimelineBarMode() || !chainTimelineView.plot) return;
+                const { start } = visibleTimelineDomainProgress(chainTimelineView.plot);
+                const rect = el.getBoundingClientRect();
+                chainTimelineView.hScrollDragging = true;
+                chainTimelineView.hScrollDragOriginX = clientX - rect.left;
+                chainTimelineView.hScrollDragOriginTx = start;
+                el.classList.add("is-dragging");
+            };
+
+            handle.addEventListener("mousedown", (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                beginDrag(e.clientX);
+            });
+
+            // Click track (not handle): jump viewport so click is centered, then drag.
+            el.addEventListener("mousedown", (e) => {
+                if (e.button !== 0) return;
+                if (e.target === handle || handle.contains(e.target)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const plot = chainTimelineView.plot;
+                if (!plot) return;
+                const { k } = getTimelinePanExtents(plot);
+                if (k <= 1.001) return;
+                const winFrac = 1 / k;
+                const rect = el.getBoundingClientRect();
+                const trackW = Math.max(1, rect.width);
+                const x = Math.max(0, Math.min(trackW, e.clientX - rect.left));
+                const progress = Math.max(0, Math.min(1 - winFrac, (x / trackW) - winFrac / 2));
+                setTimelineTxFromDomainProgress(progress);
+                drawCanvasState();
+                beginDrag(e.clientX);
+            });
+
+            window.addEventListener("mousemove", (e) => {
+                if (!chainTimelineView.hScrollDragging) return;
+                const plot = chainTimelineView.plot;
+                if (!plot) return;
+                const { k } = getTimelinePanExtents(plot);
+                if (k <= 1.001) return;
+                const winFrac = 1 / k;
+                const rect = el.getBoundingClientRect();
+                const trackW = Math.max(1, rect.width);
+                const x = Math.max(0, Math.min(trackW, e.clientX - rect.left));
+                const dx = x - chainTimelineView.hScrollDragOriginX;
+                const progress = Math.max(
+                    0,
+                    Math.min(1 - winFrac, chainTimelineView.hScrollDragOriginTx + (dx / trackW))
+                );
+                setTimelineTxFromDomainProgress(progress);
+                drawCanvasState();
+            });
+
+            window.addEventListener("mouseup", () => {
+                if (!chainTimelineView.hScrollDragging) return;
+                chainTimelineView.hScrollDragging = false;
+                el.classList.remove("is-dragging");
+            });
+
+            el.addEventListener("wheel", (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!isChainTimelineBarMode() || !chainTimelineView.plot) return;
+                const plot = chainTimelineView.plot;
+                const { k } = getTimelinePanExtents(plot);
+                if (k <= 1.001) return;
+                const winFrac = 1 / k;
+                const { start } = visibleTimelineDomainProgress(plot);
+                const step = winFrac * (e.deltaY > 0 ? 0.15 : -0.15);
+                setTimelineTxFromDomainProgress(Math.max(0, Math.min(1 - winFrac, start + step)));
+                drawCanvasState();
+            }, { passive: false });
+        }
+
+        function updateTimelineHScroll() {
+            bindTimelineHScrollOnce();
+            const el = document.getElementById("timeline-hscroll");
+            const dotsHost = document.getElementById("timeline-hscroll-dots");
+            const handle = document.getElementById("timeline-hscroll-handle");
+            if (!el || !dotsHost || !handle) return;
+
+            if (!isChainTimelineBarMode() || !chainTimelineView.plot) {
+                el.classList.add("hidden");
+                return;
+            }
+
+            const plot = chainTimelineView.plot;
+            const { k } = getTimelinePanExtents(plot);
+            if (k <= 1.001) {
+                el.classList.add("hidden");
+                return;
+            }
+
+            // Track spans the plot width = absolute full time domain.
+            el.style.left = `${Math.max(8, plot.x0)}px`;
+            el.style.width = `${Math.max(40, plot.x1 - plot.x0)}px`;
+            el.style.right = "auto";
+            el.classList.remove("hidden");
+
+            // Dot markers = relative positions of bars / aggregated slots (display only).
+            const markers = Array.isArray(plot.markers) ? plot.markers : [];
+            const maxDots = 80;
+            const stride = Math.max(1, Math.ceil(markers.length / maxDots));
+            let dotsHtml = "";
+            for (let i = 0; i < markers.length; i += stride) {
+                const pct = timelineDomainProgress(markers[i], plot) * 100;
+                dotsHtml += `<span class="timeline-hscroll-dot" style="left:${pct.toFixed(3)}%"></span>`;
+            }
+            dotsHost.innerHTML = dotsHtml;
+
+            // Handle = currently visible window over the absolute domain (shown on hover).
+            const { start, end } = visibleTimelineDomainProgress(plot);
+            handle.style.left = `${(start * 100).toFixed(3)}%`;
+            handle.style.width = `${(Math.max(2, (end - start) * 100)).toFixed(3)}%`;
+        }
+
+        function maxChainTimelineK(plot) {
+            if (!plot) return 1;
+            const full = Math.max(TIMELINE_USEC.minute, (plot.t1 || 0) - (plot.t0 || 0));
+            // Finest visible window ≈ 1 minute across the plot.
+            return Math.max(1, full / TIMELINE_USEC.minute);
+        }
+
+        function invertChainTimelineX(sx, plot) {
+            if (!plot) return 0;
+            const k = Math.max(1, chainTimelineView.k || 1);
+            const baseX = (sx - (chainTimelineView.tx || 0)) / k;
+            const spanX = Math.max(1e-9, plot.x1 - plot.x0);
+            return plot.t0 + ((baseX - plot.x0) / spanX) * (plot.t1 - plot.t0);
+        }
+
+        function chainTimelineVisibleSpanUsecs(plot) {
+            if (!plot) return TIMELINE_USEC.month;
+            return Math.max(
+                TIMELINE_USEC.minute,
+                Math.abs(invertChainTimelineX(plot.x1, plot) - invertChainTimelineX(plot.x0, plot))
+            );
+        }
+
+        function resolveTimelineGranularity(visibleSpanUsec) {
+            const vis = Math.max(TIMELINE_USEC.minute, Number(visibleSpanUsec) || 0);
+            // month → week → day → hour → minute as the window shrinks.
+            if (vis <= TIMELINE_USEC.hour * 2.5) return "minute";
+            if (vis <= TIMELINE_USEC.day * 2.5) return "hour";
+            if (vis <= TIMELINE_USEC.week * 2.5) return "day";
+            if (vis <= TIMELINE_USEC.month * 2.5) return "week";
+            return "month";
+        }
+
+        function floorDateToTimelineBucket(date, granularity) {
+            const d = new Date(date.getTime());
+            if (Number.isNaN(d.getTime())) return d;
+            if (granularity === "minute") {
+                d.setSeconds(0, 0);
+            } else if (granularity === "hour") {
+                d.setMinutes(0, 0, 0);
+            } else if (granularity === "day") {
+                d.setHours(0, 0, 0, 0);
+            } else if (granularity === "week") {
+                d.setHours(0, 0, 0, 0);
+                const mondayOffset = (d.getDay() + 6) % 7;
+                d.setDate(d.getDate() - mondayOffset);
+            } else {
+                // month
+                d.setDate(1);
+                d.setHours(0, 0, 0, 0);
+            }
+            return d;
+        }
+
+        function addTimelineBucket(date, granularity, steps) {
+            const d = new Date(date.getTime());
+            const n = steps || 1;
+            if (granularity === "minute") d.setMinutes(d.getMinutes() + n);
+            else if (granularity === "hour") d.setHours(d.getHours() + n);
+            else if (granularity === "day") d.setDate(d.getDate() + n);
+            else if (granularity === "week") d.setDate(d.getDate() + 7 * n);
+            else d.setMonth(d.getMonth() + n);
+            return d;
+        }
+
+        function timelineBucketStartUsecs(usecs, granularity) {
+            const d = floorDateToTimelineBucket(new Date(Number(usecs) / 1000), granularity);
+            return d.getTime() * 1000;
+        }
+
+        function timelineBucketKey(usecs, granularity) {
+            return String(timelineBucketStartUsecs(usecs, granularity));
+        }
+
+        function formatTimelineTickLabel(ms, granularity) {
+            const d = new Date(ms);
+            if (!(d instanceof Date) || Number.isNaN(d.getTime())) return "";
+            const pad = (n) => String(n).padStart(2, "0");
+            const mon = d.toLocaleString(undefined, { month: "short" });
+            if (granularity === "minute") {
+                return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            }
+            if (granularity === "hour") {
+                return `${mon} ${d.getDate()} ${pad(d.getHours())}:00`;
+            }
+            if (granularity === "day") {
+                return `${mon} ${d.getDate()}`;
+            }
+            if (granularity === "week") {
+                return `${mon} ${d.getDate()}`;
+            }
+            return `${mon} ${d.getFullYear()}`;
+        }
+
+        function timelineGranularityLabel(granularity) {
+            if (granularity === "minute") return "1-minute slots";
+            if (granularity === "hour") return "hourly slots";
+            if (granularity === "day") return "daily slots";
+            if (granularity === "week") return "weekly slots";
+            return "monthly slots";
+        }
+
+        function zoomChainTimelineAt(sx, factor) {
+            const plot = chainTimelineView.plot;
+            if (!plot) return;
+            const plotLeft = plot.x0;
+            const plotRight = plot.x1;
+            const prevK = Math.max(1, chainTimelineView.k || 1);
+            const maxK = maxChainTimelineK(plot);
+            const nextK = Math.max(1, Math.min(maxK, prevK * factor));
+            if (Math.abs(nextK - prevK) < 1e-9) return;
+            // Keep the time under the cursor fixed (sx is layout/world x).
+            const baseX = (sx - chainTimelineView.tx) / prevK;
+            chainTimelineView.k = nextK;
+            chainTimelineView.tx = sx - nextK * baseX;
+            clampChainTimelinePan(plotLeft, plotRight);
+            drawCanvasState();
+            updateTreemapZoomLabel();
+        }
+
+        function drawChainTimelineSwitchButton(ctx, titleX0, titleY0, titleW, barH, labelFill) {
+            const btn = Math.max(14, Math.min(barH - 4, 18));
+            const pad = 4;
+            const x1 = titleX0 + titleW - pad;
+            const x0 = x1 - btn;
+            const y0 = titleY0 + (barH - btn) / 2;
+            const y1 = y0 + btn;
+            chainTimelineView.switchBtn = { x0, y0, x1, y1 };
+
+            const active = chainTimelineView.mode === "barchart";
+            ctx.fillStyle = active ? "rgba(6, 182, 212, 0.35)" : "rgba(15, 23, 42, 0.85)";
+            ctx.strokeStyle = active ? "rgba(34, 211, 238, 0.9)" : "rgba(148, 163, 184, 0.7)";
+            ctx.lineWidth = 1;
+            const r = 3;
+            ctx.beginPath();
+            ctx.moveTo(x0 + r, y0);
+            ctx.lineTo(x1 - r, y0);
+            ctx.quadraticCurveTo(x1, y0, x1, y0 + r);
+            ctx.lineTo(x1, y1 - r);
+            ctx.quadraticCurveTo(x1, y1, x1 - r, y1);
+            ctx.lineTo(x0 + r, y1);
+            ctx.quadraticCurveTo(x0, y1, x0, y1 - r);
+            ctx.lineTo(x0, y0 + r);
+            ctx.quadraticCurveTo(x0, y0, x0 + r, y0);
+            ctx.closePath();
+            ctx.fill();
+            ctx.stroke();
+
+            // Icon: bars when treemap active (click → bars); grid when bar active (click → treemap).
+            ctx.strokeStyle = labelFill || "#e2e8f0";
+            ctx.fillStyle = labelFill || "#e2e8f0";
+            ctx.lineWidth = 1.2;
+            const ix = x0 + 3.5;
+            const iy = y0 + 3.5;
+            const iw = btn - 7;
+            const ih = btn - 7;
+            if (active) {
+                // 2x2 grid (treemap)
+                ctx.strokeRect(ix, iy, iw * 0.42, ih * 0.42);
+                ctx.strokeRect(ix + iw * 0.58, iy, iw * 0.42, ih * 0.42);
+                ctx.strokeRect(ix, iy + ih * 0.58, iw * 0.42, ih * 0.42);
+                ctx.strokeRect(ix + iw * 0.58, iy + ih * 0.58, iw * 0.42, ih * 0.42);
+            } else {
+                // Three bars
+                const bw = iw * 0.22;
+                ctx.fillRect(ix, iy + ih * 0.35, bw, ih * 0.65);
+                ctx.fillRect(ix + iw * 0.39, iy + ih * 0.1, bw, ih * 0.9);
+                ctx.fillRect(ix + iw * 0.78, iy + ih * 0.45, bw, ih * 0.55);
+            }
+            return x0 - pad; // title text must end left of this
+        }
+
+        function drawChainTimelineBarChart(ctx, rootNode, plotRect, labelFill) {
+            chainTimelineView.bars = [];
+            chainTimelineView.plot = null;
+            const items = collectChainTimelineItems(rootNode);
+            if (!items.length || !plotRect) return;
+
+            // Extra bottom margin when zoomed so the horizontal scrollbar does not cover ticks.
+            const zoomedIn = (chainTimelineView.k || 1) > 1.001;
+            const margin = { top: 14, right: 16, bottom: zoomedIn ? 54 : 40, left: 58 };
+            const x0 = plotRect.x0 + margin.left;
+            const x1 = plotRect.x1 - margin.right;
+            const y0 = plotRect.y0 + margin.top;
+            const y1 = plotRect.y1 - margin.bottom;
+            if (x1 - x0 < 40 || y1 - y0 < 40) {
+                hideTimelineHScroll();
+                return;
+            }
+
+            const timed = items.filter((it) => it.usecs != null);
+            let tMin;
+            let tMax;
+            if (timed.length) {
+                tMin = Math.min(...timed.map((it) => it.usecs));
+                tMax = Math.max(...timed.map((it) => it.usecs));
+            } else {
+                const now = Date.now() * 1000;
+                tMin = now - TIMELINE_USEC.month;
+                tMax = now;
+            }
+            if (tMax <= tMin) tMax = tMin + TIMELINE_USEC.minute;
+            // Pad domain; keep at least one minute so 1-minute zoom is meaningful.
+            const tPad = Math.max((tMax - tMin) * 0.04, TIMELINE_USEC.minute * 0.5);
+            const t0 = tMin - tPad;
+            const t1 = tMax + tPad;
+
+            // Assign missing timestamps near the start so bars still appear.
+            let missingIdx = 0;
+            items.forEach((it) => {
+                if (it.usecs == null) {
+                    it.usecs = t0 + ((missingIdx + 1) / (items.length + 1)) * (t1 - t0);
+                    missingIdx += 1;
+                }
+            });
+
+            // Provisional plot so visible-span / max-k helpers work during this draw.
+            chainTimelineView.plot = { x0, y0, x1, y1, t0, t1, maxY: 1, granularity: "month" };
+            const maxK = maxChainTimelineK(chainTimelineView.plot);
+            if ((chainTimelineView.k || 1) > maxK) chainTimelineView.k = maxK;
+            const k = Math.max(1, Math.min(maxK, chainTimelineView.k || 1));
+            chainTimelineView.k = k;
+            clampChainTimelinePan(x0, x1);
+
+            const visibleSpan = chainTimelineVisibleSpanUsecs(chainTimelineView.plot);
+            const granularity = resolveTimelineGranularity(visibleSpan);
+            chainTimelineView.plot.granularity = granularity;
+
+            // Bucket snapshots into the current axis time slot (stack within slot).
+            const buckets = new Map();
+            items.forEach((it) => {
+                const key = timelineBucketKey(it.usecs, granularity);
+                if (!buckets.has(key)) buckets.set(key, []);
+                buckets.get(key).push(it);
+            });
+            buckets.forEach((list) => {
+                list.sort((a, b) => (b.exclusive - a.exclusive)
+                    || String(a.id).localeCompare(String(b.id)));
+            });
+
+            const baseX = (usecs) => x0 + ((usecs - t0) / (t1 - t0)) * (x1 - x0);
+            const screenX = (usecs) => k * baseX(usecs) + chainTimelineView.tx;
+
+            // Slot width in screen px → bar width (separate slots = break-down columns).
+            const slotUsec = TIMELINE_USEC[granularity] || TIMELINE_USEC.day;
+            const slotPx = Math.abs(screenX(t0 + slotUsec) - screenX(t0));
+            const barW = Math.max(6, Math.min(52, slotPx * 0.72));
+
+            // Y-axis adapts to bars in the current zoomed/panned view (not full-domain max).
+            const bucketNonZeroSum = (list) => list.reduce((acc, it) => {
+                const excl = Number(it.exclusive) || 0;
+                return excl > 0 ? acc + excl : acc;
+            }, 0);
+            let rawMax = 0;
+            let visibleBarCount = 0;
+            buckets.forEach((list, key) => {
+                const bucketMid = Number(key) + slotUsec / 2;
+                const cx = screenX(bucketMid);
+                const bx0 = cx - barW / 2;
+                const bx1 = bx0 + barW;
+                if (bx1 < x0 - 2 || bx0 > x1 + 2) return;
+                visibleBarCount += 1;
+                const sum = bucketNonZeroSum(list);
+                if (sum > rawMax) rawMax = sum;
+            });
+            // If the viewport has no bars (edge pan), fall back to full-domain max.
+            if (visibleBarCount === 0) {
+                buckets.forEach((list) => {
+                    const sum = bucketNonZeroSum(list);
+                    if (sum > rawMax) rawMax = sum;
+                });
+            }
+            // Leave Y headroom so the tallest in-view stack (and its value label) never kisses the top.
+            const plotH = Math.max(1, y1 - y0);
+            const minLabelHeadroomPx = 26;
+            const headroomFrac = Math.max(0.22, minLabelHeadroomPx / Math.max(1, plotH - minLabelHeadroomPx));
+            const maxY = Math.max(rawMax > 0 ? rawMax * (1 + headroomFrac) : 1, 1);
+            chainTimelineView.plot.maxY = maxY;
+
+            const screenY = (bytes) => y1 - (bytes / maxY) * (y1 - y0);
+            const zeroBarPx = Math.max(6, Math.min(12, (y1 - y0) * 0.045));
+
+            // Absolute-domain markers for the overview scrubber (one per bar / stacked slot).
+            chainTimelineView.plot.markers = Array.from(buckets.keys()).map(
+                (key) => Number(key) + slotUsec / 2
+            );
+
+            // Plot background
+            ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+            ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+
+            // Y grid + ticks
+            ctx.strokeStyle = "rgba(51, 65, 85, 0.85)";
+            ctx.fillStyle = "#94a3b8";
+            ctx.font = "10px sans-serif";
+            ctx.textAlign = "right";
+            ctx.textBaseline = "middle";
+            const yTicks = 5;
+            for (let i = 0; i <= yTicks; i++) {
+                const v = (maxY * i) / yTicks;
+                const yy = screenY(v);
+                ctx.beginPath();
+                ctx.moveTo(x0, yy);
+                ctx.lineTo(x1, yy);
+                ctx.stroke();
+                ctx.fillText(formatCompactBytes(v), x0 - 6, yy);
+            }
+
+            // X axis line
+            ctx.strokeStyle = "#334155";
+            ctx.beginPath();
+            ctx.moveTo(x0, y1);
+            ctx.lineTo(x1, y1);
+            ctx.stroke();
+
+            // Clip bars to plot; value labels are drawn after restore so they can sit above bars.
+            const columnLabels = [];
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(x0, y0, x1 - x0, y1 - y0);
+            ctx.clip();
+
+            buckets.forEach((list, key) => {
+                const bucketStart = Number(key);
+                const bucketMid = bucketStart + slotUsec / 2;
+                const cx = screenX(bucketMid);
+                const bx0 = cx - barW / 2;
+                const bx1 = bx0 + barW;
+                if (bx1 < x0 - 2 || bx0 > x1 + 2) return;
+
+                const stackCount = list.length;
+                // Height = sum of non-zero exclusives only; zeros still count in stackCount.
+                const totalExclusive = list.reduce((acc, it) => {
+                    const excl = Number(it.exclusive) || 0;
+                    return excl > 0 ? acc + excl : acc;
+                }, 0);
+                const allZero = !(totalExclusive > 0);
+
+                if (allZero) {
+                    // Stub for visibility/hover only — does not represent exclusive bytes.
+                    const top = y1 - zeroBarPx;
+                    list.forEach((it) => {
+                        chainTimelineView.bars.push({
+                            node: it.node,
+                            x0: bx0,
+                            y0: top,
+                            x1: bx1,
+                            y1,
+                            color: it.color,
+                            isZero: true,
+                            stacked: stackCount > 1,
+                            stackTotal: 0,
+                            stackCount,
+                        });
+                    });
+                    ctx.fillStyle = (list[0] && list[0].color) || themeColors.snapshots || "#a855f7";
+                    ctx.globalAlpha = 0.55;
+                    ctx.fillRect(bx0, top, barW, zeroBarPx);
+                    ctx.globalAlpha = 1;
+                    ctx.strokeStyle = "rgba(255,255,255,0.35)";
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(bx0 + 0.5, top + 0.5, Math.max(0, barW - 1), Math.max(0, zeroBarPx - 1));
+                    columnLabels.push({ cx, topY: top, value: 0, count: stackCount, barW });
+                    return;
+                }
+
+                // Stacked segments (bottom → top) from non-zero vdisks only.
+                let cum = 0;
+                list.forEach((it) => {
+                    const excl = Number(it.exclusive) || 0;
+                    if (!(excl > 0)) return;
+                    const yBot = screenY(cum);
+                    cum += excl;
+                    const yTop = screenY(cum);
+                    const segH = Math.max(1, yBot - yTop);
+                    chainTimelineView.bars.push({
+                        node: it.node,
+                        x0: bx0,
+                        y0: yTop,
+                        x1: bx1,
+                        y1: yBot,
+                        color: it.color,
+                        isZero: false,
+                        stacked: stackCount > 1,
+                        stackTotal: totalExclusive,
+                        stackCount,
+                    });
+                    ctx.fillStyle = it.color || themeColors.snapshots || "#a855f7";
+                    ctx.globalAlpha = 0.9;
+                    ctx.fillRect(bx0, yTop, barW, segH);
+                    ctx.globalAlpha = 1;
+                    ctx.strokeStyle = stackCount > 1 ? "rgba(15,23,42,0.55)" : "rgba(255,255,255,0.22)";
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(bx0 + 0.5, yTop + 0.5, Math.max(0, barW - 1), Math.max(0, segH - 1));
+                });
+
+                const columnTop = screenY(totalExclusive);
+
+                // Outer outline for stacked column
+                if (stackCount > 1) {
+                    ctx.strokeStyle = "rgba(255,255,255,0.28)";
+                    ctx.lineWidth = 1.2;
+                    ctx.strokeRect(bx0 + 0.5, columnTop + 0.5, Math.max(0, barW - 1), Math.max(0, y1 - columnTop - 1));
+                }
+
+                // Label: aggregated non-zero exclusive / total stacked vdisk count.
+                columnLabels.push({ cx, topY: columnTop, value: totalExclusive, count: stackCount, barW });
+            });
+            ctx.restore();
+
+            // Value labels on every bar/column (single or stacked): e.g. "3G / 1", "171G / 20".
+            columnLabels.forEach((lab) => {
+                if (lab.cx < x0 - 4 || lab.cx > x1 + 4) return;
+                const count = Math.max(1, Number(lab.count) || 1);
+                const text = `${formatCompactBytes(lab.value)} / ${count}`;
+                let fontPx = lab.barW >= 40 ? 10 : (lab.barW >= 22 ? 9 : 8);
+                ctx.font = `bold ${fontPx}px monospace`;
+                let tw = ctx.measureText(text).width;
+                // Prefer showing the label even on narrow single bars; shrink font if needed.
+                if (tw > Math.max(lab.barW + 20, 36) && fontPx > 7) {
+                    fontPx = 7;
+                    ctx.font = `bold ${fontPx}px monospace`;
+                    tw = ctx.measureText(text).width;
+                }
+                ctx.textAlign = "center";
+                let ty = lab.topY - 3;
+                ctx.textBaseline = "bottom";
+                if (ty - fontPx < y0 + 1) {
+                    ty = Math.min(lab.topY + 2, y1 - 2);
+                    ctx.textBaseline = "top";
+                }
+                ctx.fillStyle = "rgba(15, 23, 42, 0.8)";
+                ctx.fillText(text, lab.cx + 0.5, ty + 0.5);
+                ctx.fillStyle = "#f8fafc";
+                ctx.fillText(text, lab.cx, ty);
+            });
+
+            // Adaptive X ticks at bucket boundaries for the active granularity.
+            const visLeft = invertChainTimelineX(x0, chainTimelineView.plot);
+            const visRight = invertChainTimelineX(x1, chainTimelineView.plot);
+            let tickDate = floorDateToTimelineBucket(new Date(Math.min(visLeft, visRight) / 1000), granularity);
+            const endMs = Math.max(visLeft, visRight) / 1000;
+            const maxTicks = Math.max(3, Math.min(14, Math.floor((x1 - x0) / 70)));
+            const ticks = [];
+            for (let guard = 0; guard < 400 && tickDate.getTime() <= endMs + 1; guard++) {
+                ticks.push(new Date(tickDate.getTime()));
+                tickDate = addTimelineBucket(tickDate, granularity, 1);
+            }
+            const stride = Math.max(1, Math.ceil(ticks.length / maxTicks));
+            ctx.fillStyle = "#94a3b8";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            ctx.font = "10px sans-serif";
+            for (let i = 0; i < ticks.length; i += stride) {
+                const ms = ticks[i].getTime();
+                const xx = screenX(ms * 1000);
+                if (xx < x0 - 4 || xx > x1 + 4) continue;
+                ctx.strokeStyle = "#334155";
+                ctx.beginPath();
+                ctx.moveTo(xx, y1);
+                ctx.lineTo(xx, y1 + 4);
+                ctx.stroke();
+                ctx.fillText(formatTimelineTickLabel(ms, granularity), xx, y1 + 6);
+            }
+
+            // Axis labels
+            ctx.fillStyle = "#64748b";
+            ctx.font = "10px sans-serif";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "alphabetic";
+            ctx.fillText(`Creation time (${timelineGranularityLabel(granularity)})`, (x0 + x1) / 2, plotRect.y1 - 6);
+            ctx.save();
+            ctx.translate(plotRect.x0 + 12, (y0 + y1) / 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText("Exclusive (stacked by slot)", 0, 0);
+            ctx.restore();
+
+            // Zoom / granularity badge
+            ctx.textAlign = "right";
+            ctx.textBaseline = "top";
+            ctx.fillStyle = "rgba(34, 211, 238, 0.9)";
+            ctx.font = "10px monospace";
+            ctx.fillText(`${k.toFixed(1)}× · ${granularity}`, x1, y0 + 2);
+
+            updateTimelineHScroll();
+        }
+
         function drawCanvasState() {
             const canvas = document.getElementById("treemap-canvas");
             if (!canvas) return;
@@ -4951,6 +6020,15 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
 
             const camScale = treemapCamera.scale || 1;
             const invS = 1 / camScale;
+            const barMode = isChainTimelineBarMode();
+            const showChainSwitch = isChainTimelineActiveView();
+            if (!showChainSwitch) chainTimelineView.switchBtn = null;
+            if (!barMode) {
+                chainTimelineView.bars = [];
+                chainTimelineView.plot = null;
+                hideTimelineHScroll();
+            }
+
             ctx.save();
             ctx.translate(treemapCamera.offsetX, treemapCamera.offsetY);
             ctx.scale(camScale, camScale);
@@ -4959,6 +6037,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 const w = Math.max(0, d.x1 - d.x0);
                 const h = Math.max(0, d.y1 - d.y0);
                 if (w <= 0 || h <= 0) return;
+                // Timeline bar mode replaces child tiles with the chart.
+                if (barMode && d.depth > 0) return;
 
                 const isExactChainLeaf = isActiveLineageHighlight(d.data) && !!d.data.vdisk_id
                     && !d.data.is_shared_parent_vdisk && !d.data.is_shared_clone_block;
@@ -5035,7 +6115,15 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 else if (containsChainVDisk) ctx.globalAlpha = 0.72;
                 else ctx.globalAlpha = 1;
 
-                ctx.fillRect(d.x0, d.y0, w, h);
+                if (barMode && d.depth === 0) {
+                    const band = Math.min(titleBarHeight, Math.max(12, h));
+                    ctx.fillRect(d.x0, d.y0, w, band);
+                    ctx.fillStyle = "#0f172a";
+                    ctx.fillRect(d.x0, d.y0 + band, w, Math.max(0, h - band));
+                    ctx.fillStyle = getEntityColor(d.data);
+                } else {
+                    ctx.fillRect(d.x0, d.y0, w, h);
+                }
 
                 // Flat hairline borders — no offsets/shadows (flush in-block).
                 ctx.shadowBlur = 0;
@@ -5079,19 +6167,42 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                             ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
                             ctx.fillRect(d.x0, d.y0, w, barH);
                         }
+                        const isRootChainSwitch = showChainSwitch && d.depth === 0 && w >= 48 && barH >= 14;
+                        const switchReserve = isRootChainSwitch ? Math.max(18, Math.min(barH - 4, 18)) + 8 : 0;
+                        const titleMaxW = Math.max(0, w - 8 - switchReserve);
                         if (w >= 28 && barH >= 12) {
                             const titleFont = Math.max(8, Math.min(Math.round(11 * textScale), Math.floor(barH * 0.62)));
                             ctx.font = `bold ${titleFont}px sans-serif`;
                             ctx.textAlign = "start";
                             ctx.textBaseline = "middle";
-                            const label = isChainBlockTitleNode(d.data) ? chainBlockTitleLabel(d.data) : d.data.name;
-                            const titleText = resolveTreemapTitleText(ctx, label, getRealNodeSum(d), Math.max(0, w - 8));
+                            const isChainTitle = isChainBlockTitleNode(d.data);
+                            const label = isChainTitle ? chainBlockTitleLabel(d.data) : d.data.name;
+                            const titleText = resolveTreemapTitleText(ctx, label, getRealNodeSum(d), titleMaxW);
                             if (titleText) {
-                                drawTreemapLabel(ctx, titleText, d.x0 + 4, d.y0 + barH * 0.55, { fill: labelFill });
+                                const titleX = d.x0 + 4;
+                                const titleY = d.y0 + barH * 0.55;
+                                if (isChainTitle) {
+                                    drawChainTitleLabel(ctx, titleText, titleX, titleY, labelFill);
+                                } else {
+                                    drawTreemapLabel(ctx, titleText, titleX, titleY, { fill: labelFill });
+                                }
                             }
+                        }
+                        if (isRootChainSwitch) {
+                            drawChainTimelineSwitchButton(ctx, d.x0, d.y0, w, barH, labelFill);
+                        } else if (d.depth === 0) {
+                            chainTimelineView.switchBtn = null;
                         }
                         ctx.textAlign = "start";
                         ctx.textBaseline = "alphabetic";
+                        if (barMode && d.depth === 0) {
+                            drawChainTimelineBarChart(ctx, d, {
+                                x0: d.x0,
+                                y0: d.y0 + barH,
+                                x1: d.x1,
+                                y1: d.y1,
+                            }, labelFill);
+                        }
                     } else {
                         // Leaf / shared-clone tile: progressive size label; member count stays top-left.
                         const usageCenterX = d.x0 + (w / 2);
@@ -5144,7 +6255,16 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 ctx.restore();
             });
 
-            if (lastHoveredNode) {
+            if (barMode && chainTimelineView.hoverBar) {
+                const b = chainTimelineView.hoverBar;
+                ctx.save();
+                ctx.shadowBlur = 0;
+                ctx.strokeStyle = themeColors.hoverHighlight || "#ffffff";
+                ctx.lineWidth = 1.5 * invS;
+                ctx.strokeRect(b.x0 + 0.5 * invS, b.y0 + 0.5 * invS,
+                    Math.max(0, (b.x1 - b.x0) - invS), Math.max(0, (b.y1 - b.y0) - invS));
+                ctx.restore();
+            } else if (lastHoveredNode && !(barMode && lastHoveredNode.depth > 0)) {
                 const d = lastHoveredNode;
                 const w = Math.max(0, d.x1 - d.x0);
                 const h = Math.max(0, d.y1 - d.y0);
@@ -5364,6 +6484,17 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             }
 
             if (info.is_to_remove) html += `<div class="text-[0.85em] text-rose-300 font-semibold mt-0.5">Status: Pending Curator Deletion</div>`;
+
+            const hoverBar = chainTimelineView.hoverBar;
+            if (hoverBar && hoverBar.stacked && hoverBar.stackCount > 1) {
+                const gran = (chainTimelineView.plot && chainTimelineView.plot.granularity) || "slot";
+                html += `
+                    <div class="text-[0.85em] text-cyan-300/90 mt-1 border-t border-slate-800 pt-1">
+                        Stacked in ${escapeHtml(gran)} slot with ${hoverBar.stackCount} snapshots
+                        · slot total ${formatBytes(hoverBar.stackTotal || 0)}
+                    </div>
+                `;
+            }
 
             tooltip.innerHTML = html;
             applyTooltipTextStyle();

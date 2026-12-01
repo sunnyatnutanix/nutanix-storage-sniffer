@@ -1855,6 +1855,20 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 }
             return out
 
+        def _chain_snapshot_vdisk_count(chain_id):
+            """Count Immutable / ImmutableSnapshot vdisks in a single chain."""
+            cid = str(chain_id or "").strip()
+            if not cid:
+                return 0
+            cnode = chain_nodes.get(cid)
+            vids = list(getattr(cnode, "vdisk_ids", None) or []) if cnode else []
+            count = 0
+            for vid in vids:
+                vnode = vdisk_nodes.get(str(vid))
+                if vnode is not None and bool(getattr(vnode, "is_snapshot", False)):
+                    count += 1
+            return count
+
         def _family_max_clone(member_chain_ids):
             """max(logical_shared_clone * RF / compression) across family members."""
             best_bytes = 0
@@ -1963,7 +1977,10 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                     continue
                 ename = str(vnode.entity_name or "")
                 if owner_filter is not None and ename != str(owner_filter):
-                    continue
+                    # Keep Immutable / ImmutableSnapshot leaves under the nest so the
+                    # chain timeline can list every snapshot (including exclusive=0).
+                    if not vnode.is_snapshot:
+                        continue
 
                 _primary, leaf = _build_vdisk_leaf(
                     vid, vnode, ename or owner_filter or "Exclusive Storage", cg.replication_factor
@@ -2071,6 +2088,8 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             chain_parent_by_id = dict(getattr(tree, "chain_parent_by_id", None) or {})
             family_merge_source = getattr(tree, "family_merge_source", None)
             member_chain_metrics = shared_info.get("member_chain_metrics") or _member_chain_metrics(members)
+            # Title second N: snapshots on the chain UUID shown (root), not the whole family.
+            snapshot_vdisk_count = _chain_snapshot_vdisk_count(root_cid)
             formula_terms = {
                 "logical_shared_clone": logical_shared_clone,
                 "replication_factor": cg.replication_factor,
@@ -2079,6 +2098,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 "winning_chain_id": winning_cid,
                 "member_clone_bytes": shared_info.get("member_clone_bytes") or {},
                 "member_chain_metrics": member_chain_metrics,
+                "snapshot_vdisk_count": snapshot_vdisk_count,
                 "formula": "max(logical_shared_clone * RF / compression)",
                 "display_name_reason": display_name_reason,
             }
@@ -2090,6 +2110,8 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 "lineage_id": lineage_id or None,
                 "chain_tree_id": tree.chain_tree_id,
                 "member_chain_ids": tree.member_chain_ids,
+                "member_chain_count": len(members),
+                "snapshot_vdisk_count": snapshot_vdisk_count,
                 "leaf_chain_ids": tree.leaf_chain_ids,
                 "leaf_candidates": tree.leaf_candidates,
                 "chain_parent_by_id": chain_parent_by_id,
@@ -2188,9 +2210,12 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             fam_root = str(getattr(fam_tree, "root_chain_id", None) or cid).strip() or cid
             # Raw logical metrics for inspector quad: excl / exclSnap / live / clone.
             member_chain_metrics = _member_chain_metrics(fam_members or [cid])
+            # Title second N: snapshots on this chain only (not family-wide).
+            snapshot_vdisk_count = _chain_snapshot_vdisk_count(cid)
             formula_terms = {
                 **formula_terms,
                 "member_chain_metrics": member_chain_metrics,
+                "snapshot_vdisk_count": snapshot_vdisk_count,
             }
 
             if len(owners) == 1:
@@ -2211,6 +2236,8 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                     "shared_formula_terms": formula_terms,
                     "chain_stats": chain_stats,
                     "member_chain_ids": fam_members,
+                    "member_chain_count": len(fam_members or [cid]),
+                    "snapshot_vdisk_count": snapshot_vdisk_count,
                     "chain_parent_by_id": fam_parent_map,
                     "member_chain_metrics": member_chain_metrics,
                     "family_merge_source": getattr(fam_tree, "family_merge_source", None) if fam_tree else None,
@@ -2241,6 +2268,8 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                     "shared_formula_terms": formula_terms,
                     "chain_stats": chain_stats,
                     "member_chain_ids": fam_members,
+                    "member_chain_count": len(fam_members or [cid]),
+                    "snapshot_vdisk_count": snapshot_vdisk_count,
                     "chain_parent_by_id": fam_parent_map,
                     "member_chain_metrics": member_chain_metrics,
                     "family_merge_source": getattr(fam_tree, "family_merge_source", None) if fam_tree else None,
