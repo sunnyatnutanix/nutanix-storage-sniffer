@@ -1,3 +1,4 @@
+import gzip
 import logging
 import os
 import traceback
@@ -9,6 +10,7 @@ from datetime import datetime
 from fastapi import FastAPI, HTTPException, UploadFile, File, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.middleware.gzip import GZipMiddleware
 from pydantic import BaseModel
 
 from app.cvm_collector import CVMCollector
@@ -46,6 +48,7 @@ logging.basicConfig(level=logging.DEBUG, format="%(asctime)s [%(levelname)s] %(n
 logger = logging.getLogger("vdisk_sniffer")
 
 app = FastAPI(title="VDisk Sniffer")
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 SCAN_JOB_TTL_SEC = 1800
 
 
@@ -298,6 +301,18 @@ def persist_raw_cvm_output(raw_output: str):
             fp.write(json.dumps(section_meta, ensure_ascii=True, indent=2))
     except Exception as e:
         logger.warning(f"Failed to persist raw CVM output: {e}")
+
+
+def decode_uploaded_log_bytes(contents: bytes, filename: str = "") -> str:
+    """Decode uploaded offline log bytes; gunzip when magic or .gz name indicates gzip."""
+    raw = contents or b""
+    name = (filename or "").lower()
+    if raw.startswith(b"\x1f\x8b") or name.endswith(".gz"):
+        try:
+            raw = gzip.decompress(raw)
+        except Exception as e:
+            raise ValueError(f"Failed to decompress gzip upload: {e}") from e
+    return raw.decode("utf-8", errors="ignore")
 
 def format_bytes(bytes_val: int) -> str:
     if not bytes_val or bytes_val <= 0: return "0 KiB"
@@ -1774,14 +1789,36 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
     def _build_vdisk_leaf(vid, vnode, group_name, rf):
         vd = vdisk_by_id.get(vid, {})
         chain_node = chain_nodes.get(vnode.chain_id, ChainNode(chain_id=vnode.chain_id))
-        params_reserved = int(((vd.get("params") or {}).get("total_reserved_capacity", 0)) or 0)
+        raw_params = vd.get("params") or {}
+        params_reserved = int((raw_params.get("total_reserved_capacity", 0)) or 0)
         has_hint_total_reserved_capacity = "hint_total_reserved_capacity" in vd
         thick_raw = params_reserved if (params_reserved > 0 and not has_hint_total_reserved_capacity) else 0
         thick_scaled = thick_raw * rf if thick_raw > 0 else 0
         primary_usage = thick_scaled if thick_raw > 0 else vnode.exclusive_bytes
-        return primary_usage, {
-            **vd,
+        to_remove = bool(vd.get("to_remove", False) or getattr(vnode, "is_to_remove", False))
+        children_ids = sorted(
+            list(vnode.children_vdisk_ids),
+            key=lambda x: int(x) if str(x).isdigit() else str(x),
+        )
+        # Slim params: only keys the inspector renders.
+        slim_params = {}
+        for pk in (
+            "replica_placement_policy_id",
+            "replica_placement_policy_uuid",
+            "num_shards",
+            "total_reserved_capacity",
+        ):
+            if pk in raw_params:
+                slim_params[pk] = raw_params[pk]
+        creation_ctx = vd.get("vdisk_creation_context") or {}
+        slim_creation_ctx = None
+        if "replication_mode" in creation_ctx:
+            slim_creation_ctx = {"replication_mode": creation_ctx.get("replication_mode")}
+
+        # Whitelist leaf fields (no **vd dump) for smaller client payload.
+        leaf = {
             "name": str(vid),
+            "vdisk_id": vd.get("vdisk_id", vid),
             "value": primary_usage if primary_usage > 0 else 1,
             "real_bytes": primary_usage,
             "formatted_size": format_bytes(primary_usage),
@@ -1791,20 +1828,62 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             "thick_prov_vdisk_bytes": thick_scaled,
             "is_in_recycle_bin": vnode.is_in_recycle_bin,
             "is_snapshot": vnode.is_snapshot,
+            "to_remove": to_remove,
+            "is_to_remove": to_remove,
             "mapped_vm_name": vnode.vm_name,
             "mapped_vg_name": vnode.vg_name,
             "mapped_entity_name": group_name,
             "parent_vdisk_id": vnode.parent_vdisk_id,
-            "children_vdisk_ids": sorted(list(vnode.children_vdisk_ids), key=lambda x: int(x) if str(x).isdigit() else str(x)),
+            "children_vdisk_ids": children_ids,
+            "chain_id": vd.get("chain_id") or vnode.chain_id,
+            "parent_chain_id": vd.get("parent_chain_id"),
+            "lineage_id": vd.get("lineage_id"),
+            "vdisk_name": vd.get("vdisk_name"),
+            "vdisk_uuid": vd.get("vdisk_uuid"),
+            "nfs_file_name": vd.get("nfs_file_name"),
+            "vdisk_size": vd.get("vdisk_size"),
+            "container_id": vd.get("container_id"),
+            "vdisk_type": vd.get("vdisk_type"),
+            "mutability_state": vd.get("mutability_state"),
+            "vdisk_creation_time_usecs": vd.get("vdisk_creation_time_usecs"),
+            "creation_time_usecs": vd.get("creation_time_usecs"),
+            "last_modification_time_usecs": vd.get("last_modification_time_usecs"),
+            "vdisk_snapshot_time_usecs": vd.get("vdisk_snapshot_time_usecs"),
+            "originating_vdisk_snapshot_time_usecs": vd.get("originating_vdisk_snapshot_time_usecs"),
+            "time_to_live_usecs_hint": vd.get("time_to_live_usecs_hint"),
+            "originating_cluster_id": vd.get("originating_cluster_id"),
+            "originating_cluster_incarnation_id": vd.get("originating_cluster_incarnation_id"),
+            "originating_vdisk_id": vd.get("originating_vdisk_id"),
+            "snapshot_chain_id": vd.get("snapshot_chain_id"),
+            "clone_source_vdisk_id": vd.get("clone_source_vdisk_id"),
+            "closest_named_ancestor": vd.get("closest_named_ancestor"),
+            "parent_nfs_file_name_hint": vd.get("parent_nfs_file_name_hint"),
+            "may_be_parent": vd.get("may_be_parent"),
+            "has_incomplete_ancestor": vd.get("has_incomplete_ancestor"),
+            "shell_vdisk": vd.get("shell_vdisk"),
+            "never_hosted": vd.get("never_hosted"),
+            "has_complete_data": vd.get("has_complete_data"),
+            "is_metadata_vdisk": vd.get("is_metadata_vdisk"),
+            "root_of_removable_subtree": vd.get("root_of_removable_subtree"),
+            "always_write_emap_extents": vd.get("always_write_emap_extents"),
+            "avoid_vblock_copy_when_leaf": vd.get("avoid_vblock_copy_when_leaf"),
+            "iscsi_multipath_protocol": vd.get("iscsi_multipath_protocol"),
+            "snapshot_draining": vd.get("snapshot_draining"),
+            "parent_draining": vd.get("parent_draining"),
+            "clone_parent_draining": vd.get("clone_parent_draining"),
+            "oplog_type": vd.get("oplog_type"),
+            "data_log_id": vd.get("data_log_id"),
+            "flush_log_id": vd.get("flush_log_id"),
+            "last_updated_pithos_version": vd.get("last_updated_pithos_version"),
+            "vdisk_snapshot_uuid": vd.get("vdisk_snapshot_uuid"),
+            "params": slim_params or None,
+            # Slim lineage_summary: role/root/depth only (no duplicated parent/children arrays).
             "lineage_summary": {
-                "current_vdisk_id": str(vnode.vdisk_id),
                 "lineage_root_vdisk_id": lineage_root(vnode.vdisk_id),
                 "depth_from_root": lineage_depth_from_root(vnode.vdisk_id),
-                "parent_vdisk_id": vnode.parent_vdisk_id,
-                "children_vdisk_ids": sorted(list(vnode.children_vdisk_ids), key=lambda x: int(x) if str(x).isdigit() else str(x)),
                 "lineage_role": lineage_role(vnode.vdisk_id),
             },
-            # Quad metrics: raw curator logical usage (not RF/compression-scaled, not Σ physical exclusive).
+            # Quad metrics: raw curator logical usage (not RF/compression-scaled).
             "chain_stats": {
                 "logical_exclusive": int(
                     getattr(chain_node, "logical_exclusive", 0)
@@ -1819,6 +1898,10 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             "shared_formula_source": chain_node.shared_formula_source,
             "shared_formula_terms": chain_node.shared_formula_terms,
         }
+        if slim_creation_ctx is not None:
+            leaf["vdisk_creation_context"] = slim_creation_ctx
+        # Drop None-valued optional keys to shrink JSON further.
+        return primary_usage, {k: v for k, v in leaf.items() if v is not None}
 
     container_nodes = []
     total_physical = 0
@@ -2090,14 +2173,13 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             member_chain_metrics = shared_info.get("member_chain_metrics") or _member_chain_metrics(members)
             # Title second N: snapshots on the chain UUID shown (root), not the whole family.
             snapshot_vdisk_count = _chain_snapshot_vdisk_count(root_cid)
+            # Keep member_chain_metrics only at top-level on the block (not nested in terms).
             formula_terms = {
                 "logical_shared_clone": logical_shared_clone,
                 "replication_factor": cg.replication_factor,
                 "compression_ratio": compression_ratio,
                 "shared_storage_bytes": shared_bytes,
                 "winning_chain_id": winning_cid,
-                "member_clone_bytes": shared_info.get("member_clone_bytes") or {},
-                "member_chain_metrics": member_chain_metrics,
                 "snapshot_vdisk_count": snapshot_vdisk_count,
                 "formula": "max(logical_shared_clone * RF / compression)",
                 "display_name_reason": display_name_reason,
@@ -2209,12 +2291,12 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             fam_parent_map = dict(getattr(fam_tree, "chain_parent_by_id", None) or {}) if fam_tree else {}
             fam_root = str(getattr(fam_tree, "root_chain_id", None) or cid).strip() or cid
             # Raw logical metrics for inspector quad: excl / exclSnap / live / clone.
+            # Keep metrics only at top-level on the block (not nested in formula_terms).
             member_chain_metrics = _member_chain_metrics(fam_members or [cid])
             # Title second N: snapshots on this chain only (not family-wide).
             snapshot_vdisk_count = _chain_snapshot_vdisk_count(cid)
             formula_terms = {
                 **formula_terms,
-                "member_chain_metrics": member_chain_metrics,
                 "snapshot_vdisk_count": snapshot_vdisk_count,
             }
 
@@ -2498,7 +2580,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             "software_encryption": c.get("software_encryption"),
             "dataReductionRatios": drr,
             "dataReductionReport": drr_techniques,
-            "entity_groups": [{"name": n, "vdisk_ids": ids} for n, ids in cg.entity_groups.items()],
+            # entity_groups omitted: unused by client; saves large id lists per container.
             "chain_trees": [t.__dict__ for t in cg.chain_trees],
             "children": container_children,
         })
@@ -3042,14 +3124,14 @@ def _run_upload_job(job_id: str, raw_text: str, filename: str):
 @app.post("/api/upload/start")
 async def upload_offline_log_start(file: UploadFile = File(...)):
     _cleanup_expired_scan_jobs()
+    filename = file.filename or "offline.log"
     try:
         contents = await file.read()
-        raw_text = contents.decode("utf-8", errors="ignore")
+        raw_text = decode_uploaded_log_bytes(contents, filename)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Failed to read upload: {e}")
 
     job_id = str(uuid.uuid4())
-    filename = file.filename or "offline.log"
     now = time.time()
     with scan_jobs_lock:
         scan_jobs[job_id] = {
@@ -3089,7 +3171,8 @@ async def upload_offline_log(file: UploadFile = File(...)):
     """Sync fallback (no SSE). Prefer /api/upload/start for progress UI."""
     try:
         contents = await file.read()
-        return process_raw_logs(contents.decode("utf-8", errors="ignore"), run_id=f"offline-single:{file.filename}")
+        raw_text = decode_uploaded_log_bytes(contents, file.filename or "")
+        return process_raw_logs(raw_text, run_id=f"offline-single:{file.filename}")
     except Exception as e:
         logger.error(f"File upload failed: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Failed to process offline file: {str(e)}")

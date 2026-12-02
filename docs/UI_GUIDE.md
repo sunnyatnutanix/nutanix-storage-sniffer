@@ -61,7 +61,7 @@ FAST_MODE=1 python collect_offline_log.py
 python collect_offline_log.py --max-vdisks 200000
 ```
 
-4. Upload the produced `vdisk_sniffer_offline.log`.
+4. Upload the produced `vdisk_sniffer_offline.log.gz` (plain `.log` / `.txt` still accepted).
 5. Click **Analyze**.
 
 **Guardrail:** if `vdisk_config_printer` returns more unique vdisks than the limit, collection stops before curator batching. Raise `--max-vdisks` / `MAX_VDISKS` only after consulting STL when needed.

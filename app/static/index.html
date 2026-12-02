@@ -671,7 +671,7 @@
                         <span class="leading-none">↓</span>
                         <span id="copy-script-label" class="truncate">script</span>
                     </button>
-                    <input type="file" id="offline_file" accept=".log,.txt" class="hidden" onchange="onOfflineFileSelected()">
+                    <input type="file" id="offline_file" accept=".log,.txt,.gz,application/gzip" class="hidden" onchange="onOfflineFileSelected()">
                     <button type="button" id="offline-file-btn" onclick="document.getElementById('offline_file').click()"
                             class="flex-1 min-w-0 basis-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-slate-200 transition flex items-center justify-center gap-1.5"
                             title="Upload offline log file">
@@ -3323,6 +3323,24 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             label.textContent = file ? file.name : "Upload file";
         }
 
+        async function readOfflineFileText(file) {
+            const name = String(file && file.name || "").toLowerCase();
+            const type = String(file && file.type || "").toLowerCase();
+            const looksGzip = name.endsWith(".gz")
+                || type === "application/gzip"
+                || type === "application/x-gzip";
+            if (!looksGzip) {
+                return await file.text();
+            }
+            if (typeof DecompressionStream === "undefined") {
+                // Section browser needs plaintext; server still gunzips the upload.
+                console.warn("DecompressionStream unavailable; skipping local .gz section parse");
+                return "";
+            }
+            const stream = file.stream().pipeThrough(new DecompressionStream("gzip"));
+            return await new Response(stream).text();
+        }
+
         async function uploadOfflineFile(event) {
             event.preventDefault();
             const fileInput = document.getElementById("offline_file");
@@ -3340,11 +3358,12 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             errorBox.classList.add("hidden");
 
             const formData = new FormData();
+            // Upload original bytes (compressed .gz stays compressed on the wire).
             formData.append("file", offlineFile);
 
             try {
                 loadedOfflineFileName = offlineFile.name || "offline.log";
-                loadedOfflineRawText = await offlineFile.text();
+                loadedOfflineRawText = await readOfflineFileText(offlineFile);
                 loadedOfflineSections = parseOfflineLogSections(loadedOfflineRawText);
 
                 const startResp = await fetch('/api/upload/start', {

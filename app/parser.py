@@ -377,57 +377,181 @@ def get_container_data_reduction_techniques(ratios_map: dict, container_id) -> l
     return rows
 
 
+def _split_ascii_table_cells(line: str):
+    """Split an ASCII table row on '|' while preserving empty cells for column alignment."""
+    if "|" not in line:
+        return None
+    raw = line.rstrip("\n").split("|")
+    # Typical form: "| a | b |" -> ['', ' a ', ' b ', '']
+    if raw and raw[0].strip() == "":
+        raw = raw[1:]
+    if raw and raw[-1].strip() == "":
+        raw = raw[:-1]
+    return [c.strip() for c in raw]
+
+
+def _normalize_garbage_header_label(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "").strip().lower())
+
+
+def _merge_garbage_header_rows(header_rows: list) -> list:
+    """Merge multi-line curator table headers into one label per column.
+
+    Example second-line fragments like 'w/o PEG' append onto 'Total Garbage'.
+    """
+    if not header_rows:
+        return []
+    width = max(len(r) for r in header_rows)
+    merged = []
+    for i in range(width):
+        parts = []
+        for row in header_rows:
+            cell = row[i].strip() if i < len(row) else ""
+            if cell:
+                parts.append(cell)
+        merged.append(_normalize_garbage_header_label(" ".join(parts)))
+    return merged
+
+
+def _is_garbage_header_start(cells: list) -> bool:
+    if not cells:
+        return False
+    first = _normalize_garbage_header_label(cells[0])
+    joined = " ".join(_normalize_garbage_header_label(c) for c in cells)
+    if first in ("ctr id", "container id", "container"):
+        return "partial" in joined or "garbage" in joined or "size" in joined
+    return False
+
+
+def _is_garbage_header_continuation(cells: list, expected_width: int) -> bool:
+    """Second/third header lines usually have a blank first cell and subtitle fragments."""
+    if not cells or expected_width <= 0:
+        return False
+    if abs(len(cells) - expected_width) > 1:
+        return False
+    first = _normalize_garbage_header_label(cells[0] if cells else "")
+    if first.isdigit() or first == "total":
+        return False
+    joined = " ".join(_normalize_garbage_header_label(c) for c in cells)
+    return (
+        first == ""
+        or "ec / non-ec" in joined
+        or "w/o peg" in joined
+        or "without peg" in joined
+        or joined.startswith("(")
+    )
+
+
+def _find_garbage_column_indexes(headers: list):
+    """Resolve Partial Extents and Total Garbage w/o PEG by header label (AOS-version safe)."""
+    partial_idx = None
+    garbage_wo_peg_idx = None
+    garbage_total_idx = None
+
+    for i, col in enumerate(headers):
+        if partial_idx is None and "partial" in col and "extent" in col:
+            partial_idx = i
+            continue
+        if "garbage" not in col:
+            continue
+        if any(tok in col for tok in ("w/o peg", "without peg", "wo peg")):
+            if garbage_wo_peg_idx is None:
+                garbage_wo_peg_idx = i
+            continue
+        # Plain "Total Garbage" (with PEG) — keep as fallback only.
+        if garbage_total_idx is None and col.strip() in ("total garbage", "garbage"):
+            garbage_total_idx = i
+
+    if garbage_wo_peg_idx is None:
+        garbage_wo_peg_idx = garbage_total_idx
+    return partial_idx, garbage_wo_peg_idx
+
+
 def parse_curator_garbage_report(garbage_log: str) -> dict:
     """Parse ===CURATOR_GARBAGE_START=== into per-container partial extents and garbage bytes.
 
-    Stops at the 'addressed by Curator tasks' section. Matches container id_short keys.
+    Supports both older tables (Ctr Id only) and newer AOS tables that insert a
+    Ctr Name column. Column indexes are resolved from merged multi-line headers
+    so Partial Extents and Total Garbage w/o PEG stay correct across formats.
+
+    Stops at the 'addressed by Curator tasks' section. Keys match container id_short.
     """
     garbage_map = {}
     if not garbage_log:
         return garbage_map
 
-    header_cols = None
+    headers = None
+    header_rows = []
+    collecting_header = False
+    expected_width = 0
+    partial_idx = None
+    garbage_idx = None
+
     for line in garbage_log.splitlines():
         lower = line.lower()
         if "addressed by curator tasks" in lower:
             break
         if "|" not in line or line.strip().startswith("+"):
-            continue
-        parts = [p.strip() for p in line.split("|") if p.strip()]
-        if not parts:
-            continue
-
-        # Capture column layout from the header row.
-        joined = " ".join(parts).lower()
-        if header_cols is None and "container" in joined and "partial" in joined:
-            header_cols = [p.lower() for p in parts]
-            continue
-        if not parts[0].isdigit():
+            # Border lines end a multi-line header block.
+            if collecting_header and header_rows:
+                headers = _merge_garbage_header_rows(header_rows)
+                partial_idx, garbage_idx = _find_garbage_column_indexes(headers)
+                collecting_header = False
+                header_rows = []
             continue
 
-        cid = parts[0]
-        partial_idx = None
-        garbage_idx = None
-        if header_cols:
-            for i, col in enumerate(header_cols):
-                if partial_idx is None and "partial" in col and "extent" in col:
-                    partial_idx = i
-                if garbage_idx is None and "garbage" in col and "peg" in col:
-                    garbage_idx = i
-                if garbage_idx is None and col.strip() in ("total garbage w/o peg", "total garbage without peg"):
-                    garbage_idx = i
-        # Fallback to awk field positions ($10/$11 after leading empty pipe field).
-        if partial_idx is None:
-            partial_idx = 8 if len(parts) > 8 else None
-        if garbage_idx is None:
-            garbage_idx = 9 if len(parts) > 9 else None
+        cells = _split_ascii_table_cells(line)
+        if cells is None:
+            continue
 
-        partial_bytes = parse_size_to_bytes(parts[partial_idx]) if partial_idx is not None and partial_idx < len(parts) else 0
-        garbage_bytes = parse_size_to_bytes(parts[garbage_idx]) if garbage_idx is not None and garbage_idx < len(parts) else 0
-        garbage_map[str(cid)] = {
+        if headers is None:
+            if _is_garbage_header_start(cells):
+                collecting_header = True
+                header_rows = [cells]
+                expected_width = len(cells)
+                continue
+            if collecting_header and _is_garbage_header_continuation(cells, expected_width):
+                # Pad/truncate continuation to primary header width.
+                padded = list(cells) + [""] * max(0, expected_width - len(cells))
+                header_rows.append(padded[:expected_width])
+                continue
+            if collecting_header:
+                # Non-continuation while collecting — finalize what we have.
+                headers = _merge_garbage_header_rows(header_rows)
+                partial_idx, garbage_idx = _find_garbage_column_indexes(headers)
+                collecting_header = False
+                header_rows = []
+            else:
+                continue
+
+        # Skip residual header/total rows once columns are known.
+        first = cells[0].strip() if cells else ""
+        if not first.isdigit():
+            continue
+
+        cid = first
+        # Fallback positions: old layout (no Ctr Name) → 8/9; new layout (+ Ctr Name) → 9/10.
+        has_ctr_name = bool(headers and any("ctr name" in h or h == "name" for h in headers))
+        fb_partial = 9 if has_ctr_name else 8
+        fb_garbage = 10 if has_ctr_name else 9
+        p_idx = partial_idx if partial_idx is not None else (fb_partial if len(cells) > fb_partial else None)
+        g_idx = garbage_idx if garbage_idx is not None else (fb_garbage if len(cells) > fb_garbage else None)
+
+        partial_bytes = parse_size_to_bytes(cells[p_idx]) if p_idx is not None and p_idx < len(cells) else 0
+        garbage_bytes = parse_size_to_bytes(cells[g_idx]) if g_idx is not None and g_idx < len(cells) else 0
+
+        entry = {
             "partial_extents_bytes": int(partial_bytes),
             "total_garbage_wo_peg_bytes": int(garbage_bytes),
         }
+        # Optional: capture container name when present (newer AOS).
+        if headers:
+            for i, h in enumerate(headers):
+                if ("ctr name" in h or h == "name") and i < len(cells) and cells[i]:
+                    entry["container_name"] = cells[i]
+                    break
+        garbage_map[str(cid)] = entry
+
     return garbage_map
 
 

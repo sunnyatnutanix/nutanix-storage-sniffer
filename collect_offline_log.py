@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# OFFLINE_COLLECTOR_VERSION: v2026-11-28-max-vdisks-1
+# OFFLINE_COLLECTOR_VERSION: v2026-03-02-gzip-1
 from __future__ import print_function
 import subprocess
 import re
@@ -9,6 +9,7 @@ import json
 import time
 import math
 import argparse
+import gzip
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # Default guardrail: abort when vdisk_config_printer yields more than this many
@@ -338,19 +339,27 @@ collector_timing["collector_chunk"] = {
     "retry": CURATOR_RETRY_CHUNK,
 }
 
-# Step 8 & 9: Serialization and Completion
-out_filename = "vdisk_sniffer_offline.log"
-log("[8/9] Writing output to %s..." % out_filename)
-with open(out_filename, "w") as f:
-    f.write("===VDISK_CFG_START===\n" + vdisk_cfg + "\n")
-    f.write("===NCLI_SP_START===\n" + ncli_sp + "\n")
-    f.write("===NCLI_VM_START===\n" + ncli_vm + "\n")
-    f.write("===NCLI_VG_START===\n" + ncli_vg + "\n")
-    f.write("===NCLI_CTR_START===\n" + ncli_ctr + "\n")
-    f.write("===CURATOR_START===\n" + curator_out + "\n")
-    f.write("===CURATOR_CHAIN_USAGE_START===\n" + curator_chain_out + "\n")
-    f.write("===CURATOR_GARBAGE_START===\n" + curator_garbage_out + "\n")
-    f.write("===CURATOR_DATA_REDUCTION_START===\n" + curator_data_reduction_out + "\n")
-    f.write("===COLLECTOR_TIMING_START===\n" + json.dumps(collector_timing) + "\n")
+# Step 8 & 9: Serialization and Completion (gzip for smaller upload)
+out_filename = "vdisk_sniffer_offline.log.gz"
+log("[8/9] Writing compressed output to %s..." % out_filename)
+# Py2/Py3: write text via GzipFile in binary mode.
+_payload = (
+    "===VDISK_CFG_START===\n" + vdisk_cfg + "\n"
+    + "===NCLI_SP_START===\n" + ncli_sp + "\n"
+    + "===NCLI_VM_START===\n" + ncli_vm + "\n"
+    + "===NCLI_VG_START===\n" + ncli_vg + "\n"
+    + "===NCLI_CTR_START===\n" + ncli_ctr + "\n"
+    + "===CURATOR_START===\n" + curator_out + "\n"
+    + "===CURATOR_CHAIN_USAGE_START===\n" + curator_chain_out + "\n"
+    + "===CURATOR_GARBAGE_START===\n" + curator_garbage_out + "\n"
+    + "===CURATOR_DATA_REDUCTION_START===\n" + curator_data_reduction_out + "\n"
+    + "===COLLECTOR_TIMING_START===\n" + json.dumps(collector_timing) + "\n"
+)
+if isinstance(_payload, type(u"")):
+    _payload_bytes = _payload.encode("utf-8")
+else:
+    _payload_bytes = _payload
+with gzip.open(out_filename, "wb") as f:
+    f.write(_payload_bytes)
 
-log("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")
+log("[9/9] DONE: upload 'vdisk_sniffer_offline.log.gz' to VDisk Sniffer.")
