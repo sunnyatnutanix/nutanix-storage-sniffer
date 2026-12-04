@@ -2604,6 +2604,28 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return `<span class="font-mono ${extraClass} inspector-kv-value break-words text-right min-w-0">${escapeHtml(text)}</span>`;
         }
 
+        function drrRatioOrOne(terms, info, key) {
+            const raw = (terms && terms[key] != null) ? terms[key]
+                : (info && info[key] != null ? info[key] : 1);
+            const n = Number(raw);
+            return Number.isFinite(n) && n > 0 ? n : 1;
+        }
+
+        /** RF / (compression × dedup × erasure_coding); off features already forced to 1 server-side. */
+        function formatRfDrrLabel(terms, info) {
+            const t = terms || {};
+            const rfN = Number((t.replication_factor) ?? (info && info.replication_factor) ?? 2);
+            const rfOut = Number.isFinite(rfN) && rfN > 0 ? rfN : 2;
+            const comp = drrRatioOrOne(t, info, "compression_ratio");
+            const dedup = drrRatioOrOne(t, info, "dedup_ratio");
+            const ec = drrRatioOrOne(t, info, "erasure_coding_ratio");
+            return `${rfOut} / (${comp} × ${dedup} × ${ec})`;
+        }
+
+        function formatDrrFormulaHint() {
+            return "logical × RF / (compression × dedup × erasure_coding); ratio=1 when feature is off";
+        }
+
         function formatContainerFieldDisplay(raw, bytes) {
             const fromBytes = Number(bytes);
             if (Number.isFinite(fromBytes) && fromBytes >= 0) return formatBytes(fromBytes);
@@ -6337,7 +6359,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         <div><span class="text-slate-400">Σ VDisk Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.exclusive_sum || 0)}</span></div>
                         <div><span class="text-slate-400">Residual:</span> <span class="text-sky-300 font-bold">${formatBytes(terms.non_exclusive_bytes || 0)}</span></div>
                         <div><span class="text-slate-400">Nested VDisks:</span> <span class="text-slate-200 font-bold">${nestCount}</span></div>
-                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
+                        <div><span class="text-slate-400">RF / DRR:</span> <span class="text-sky-300 font-bold">${formatRfDrrLabel(terms, info)}</span></div>
                         <div><span class="text-slate-400">Live Owners:</span> <span class="text-slate-200 font-bold">${info.live_owner_count != null ? info.live_owner_count : (info.live_owners || []).length}</span></div>
                     </div>
                     <div class="text-[0.85em] text-slate-500 mt-1">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
@@ -6361,7 +6383,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         <div><span class="text-slate-400">Residual:</span> <span class="text-sky-300 font-bold">${formatBytes(terms.non_exclusive_bytes || 0)}</span></div>
                         <div><span class="text-slate-400">Nested VDisks:</span> <span class="text-slate-200 font-bold">${nestCount}</span></div>
                         <div><span class="text-slate-400">Logical Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.logical_exclusive || stats.logical_exclusive || 0)}</span></div>
-                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
+                        <div><span class="text-slate-400">RF / DRR:</span> <span class="text-sky-300 font-bold">${formatRfDrrLabel(terms, info)}</span></div>
                     </div>
                     <div class="text-[0.85em] text-slate-500 mt-1">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
                     ` : ""}
@@ -6374,9 +6396,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
                         <div><span class="text-slate-400">Logical Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.logical_exclusive || 0)}</span></div>
                         <div><span class="text-slate-400">Logical Shared Clone:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.logical_shared_clone || 0)}</span></div>
-                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || 2} / ${terms.compression_ratio || 1}</span></div>
+                        <div><span class="text-slate-400">RF / DRR:</span> <span class="text-sky-300 font-bold">${formatRfDrrLabel(terms, info)}</span></div>
                     </div>
-                    <div class="text-[0.85em] text-slate-500 mt-1">((exclusive + clone) × RF) / compression</div>
+                    <div class="text-[0.85em] text-slate-500 mt-1">((exclusive + clone) × RF) / (compression × dedup × erasure_coding)</div>
                     ${info.is_chain_usage_block ? `<div class="text-[0.85em] text-emerald-300/90 mt-1">Counted under Live vDisks (logical_shared_clone = 0)</div>` : ""}
                 `;
             } else if (info.is_base_share_block) {
@@ -6387,11 +6409,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
                         <div><span class="text-slate-400">Logical Exclusive:</span> <span class="text-slate-200 font-bold">${formatBytes(terms.logical_exclusive || 0)}</span></div>
                         <div><span class="text-slate-400">Scaled Exclusive:</span> <span class="text-sky-300 font-bold">${formatBytes(terms.scaled_exclusive_bytes || 0)}</span></div>
-                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
+                        <div><span class="text-slate-400">RF / DRR:</span> <span class="text-sky-300 font-bold">${formatRfDrrLabel(terms, info)}</span></div>
                         <div><span class="text-slate-400">Live + Snapshot:</span> <span class="text-slate-200 font-bold">${formatBytes((terms.live_bytes || 0) + (terms.snapshot_bytes || 0))}</span></div>
                     </div>
                     <div class="mt-1 pt-1 border-t border-slate-700/50"><span class="text-slate-400">VDisks in Chain:</span> <span class="font-mono text-slate-200 font-bold">${info.vdisk_ids ? info.vdisk_ids.length : 0}</span></div>
-                    <div class="text-[0.85em] text-slate-500 mt-1">(logical_exclusive × RF / compression) − (live + snapshot)</div>
+                    <div class="text-[0.85em] text-slate-500 mt-1">(logical_exclusive × RF / (compression × dedup × erasure_coding)) − (live + snapshot)</div>
                     <div class="text-[0.85em] text-emerald-300/90 mt-1">Counted in container totals</div>
                 `;
             } else if (info.is_non_exclusive_usage_block) {
@@ -6409,8 +6431,6 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 `;
             } else if (info.is_shared_parent_vdisk) {
                 const terms = info.shared_formula_terms || {};
-                const rf = info.replication_factor || terms.replication_factor || 2;
-                const compression = info.compression_ratio || terms.compression_ratio || 1;
                 const memberCount = Array.isArray(info.member_chain_ids) ? info.member_chain_ids.length : 0;
                 const winningCid = terms.winning_chain_id || info.selected_shared_chain_id || info.chain_id || "";
                 html += `
@@ -6421,11 +6441,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     <div class="mt-1 pt-1 border-t border-slate-700/50 space-y-0.5">
                         <div><span class="text-slate-400">Max Logical Shared Clone:</span> <span class="text-emerald-300 font-bold">${formatBytes(terms.logical_shared_clone || 0)}</span></div>
                         <div><span class="text-slate-400">Winning Chain:</span> <span class="font-mono text-slate-200 text-[0.85em] break-all">${winningCid || "n/a"}</span></div>
-                        <div><span class="text-slate-400">RF / Compression:</span> <span class="text-sky-300 font-bold">${rf} / ${compression}</span></div>
+                        <div><span class="text-slate-400">RF / DRR:</span> <span class="text-sky-300 font-bold">${formatRfDrrLabel(terms, info)}</span></div>
                         <div><span class="text-slate-400">Member Chains:</span> <span class="text-slate-200 font-bold">${memberCount || 1}</span></div>
                         <div><span class="text-slate-400">Name Reason:</span> <span class="text-slate-200 font-bold">${info.display_name_reason || terms.display_name_reason || "n/a"}</span></div>
                     </div>
-                    <div class="text-[0.85em] text-slate-500 mt-1">max(logical_shared_clone × RF / compression)</div>
+                    <div class="text-[0.85em] text-slate-500 mt-1">max(logical_shared_clone × RF / (compression × dedup × erasure_coding))</div>
                 `;
             } else if (info.is_shared_clone_block) {
                 html += `
@@ -7343,12 +7363,29 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                     if (totalVdisks > 0) fieldsHtml += `<div><span class="text-slate-400">Total VDisks:</span> <span class="font-mono text-slate-200 font-bold">${totalVdisks}</span></div>`;
                     fieldsHtml += renderContainerInspectorCard(info);
                 } else {
-                    if (totalVdisks > 0) fieldsHtml += `<div><span class="text-slate-400">Total VDisks:</span> <span class="font-mono text-slate-200 font-bold">${totalVdisks}</span></div>`;
+                    const isUsedSpaceNode = info.name && String(info.name).startsWith("Used Space");
+                    const formatAggOverRaw = (aggregated, raw) => {
+                        const agg = Number(aggregated);
+                        if (!Number.isFinite(agg) || agg <= 0) return null;
+                        const rawN = Number(raw);
+                        if (Number.isFinite(rawN) && rawN > 0) return `${agg}/${rawN}`;
+                        return String(agg);
+                    };
+                    const vdiskLabel = formatAggOverRaw(totalVdisks, info.raw_vdisk_count);
+                    if (vdiskLabel) {
+                        fieldsHtml += `<div><span class="text-slate-400">Total VDisks:</span> <span class="font-mono text-slate-200 font-bold">${vdiskLabel}</span></div>`;
+                    }
                     if (totalChainIds > 0) {
-                        const chainCountLabel = (info.name && String(info.name).startsWith("Used Space"))
+                        const chainCountLabel = isUsedSpaceNode
                             ? "Total Chain:"
                             : "Total Shared Chain IDs:";
-                        fieldsHtml += `<div><span class="text-slate-400">${chainCountLabel}</span> <span class="font-mono text-slate-200 font-bold">${totalChainIds}</span></div>`;
+                        const chainLabel = isUsedSpaceNode
+                            ? (formatAggOverRaw(totalChainIds, info.raw_chain_count) || String(totalChainIds))
+                            : String(totalChainIds);
+                        fieldsHtml += `<div><span class="text-slate-400">${chainCountLabel}</span> <span class="font-mono text-slate-200 font-bold">${chainLabel}</span></div>`;
+                    }
+                    if (isUsedSpaceNode && (Number(info.raw_vdisk_count) > 0 || Number(info.raw_chain_count) > 0)) {
+                        fieldsHtml += `<div class="text-[10px] text-slate-500 mt-0.5">shown as treemap-aggregated / raw discovered in collector log</div>`;
                     }
                 }
 
@@ -7440,9 +7477,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         ${inspectorKvRow("Footprint:", `<span class="font-mono text-amber-300 font-bold text-xs">${formatBytes(info.real_bytes || terms.footprint_bytes || 0)}</span>`)}
                         ${inspectorKvRow("Logical Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.logical_exclusive || stats.logical_exclusive || 0)}</span>`)}
                         ${inspectorKvRow("Logical Shared Clone:", `<span class="font-mono text-emerald-300">${formatBytes(terms.logical_shared_clone || stats.logical_shared_clone || 0)}</span>`)}
-                        ${inspectorKvRow("RF / Compression:", `<span class="font-mono text-cyan-300">${terms.replication_factor || 2} / ${terms.compression_ratio || 1}</span>`)}
+                        ${inspectorKvRow("RF / DRR:", `<span class="font-mono text-cyan-300">${formatRfDrrLabel(terms, info)}</span>`)}
                         ${inspectorKvRow("Non-exclusive:", `<span class="font-mono text-sky-300">${formatBytes(terms.non_exclusive_bytes || 0)}</span>`)}
-                        <div class="text-[10px] text-slate-500 break-words">((logical_exclusive + logical_shared_clone) × RF) / compression</div>
+                        <div class="text-[10px] text-slate-500 break-words">((logical_exclusive + logical_shared_clone) × RF) / (compression × dedup × erasure_coding)</div>
                         <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
                             <div class="text-[10px] text-slate-400 font-medium">Nested vdisks:</div>
                             <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
@@ -7470,9 +7507,9 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         <div class="flex justify-between items-center"><span class="text-slate-400">Scaled Exclusive:</span> <span class="font-mono text-sky-300 font-bold">${formatBytes(terms.scaled_exclusive_bytes || 0)}</span></div>
                         <div class="flex justify-between items-center"><span class="text-slate-400">Live Bytes:</span> <span class="font-mono text-sky-300 font-bold">${formatBytes(terms.live_bytes || 0)}</span></div>
                         <div class="flex justify-between items-center"><span class="text-slate-400">Snapshot Bytes:</span> <span class="font-mono text-teal-300 font-bold">${formatBytes(terms.snapshot_bytes || 0)}</span></div>
-                        <div class="flex justify-between items-center"><span class="text-slate-400">RF / Compression:</span> <span class="font-mono text-cyan-300">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span></div>
+                        <div class="flex justify-between items-center"><span class="text-slate-400">RF / DRR:</span> <span class="font-mono text-cyan-300">${formatRfDrrLabel(terms, info)}</span></div>
                         ${inspectorFormulaRow("Formula:", info.base_share_formula_source)}
-                        <div class="text-[10px] text-slate-500 break-words">(logical_exclusive × RF / compression) − (live + snapshot)</div>
+                        <div class="text-[10px] text-slate-500 break-words">(logical_exclusive × RF / (compression × dedup × erasure_coding)) − (live + snapshot)</div>
                         <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
                             <div class="text-[10px] text-slate-400 font-medium">VDisks in this chain:</div>
                             <div class="space-y-1 max-h-36 overflow-y-auto pr-1">
@@ -7551,8 +7588,6 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 `;
             } else if (info.is_shared_parent_vdisk) {
                 const terms = info.shared_formula_terms || {};
-                const rf = info.replication_factor || terms.replication_factor || 2;
-                const compression = info.compression_ratio || terms.compression_ratio || 1;
                 const rootCid = String(info.chain_id || info.root_chain_id || info.name || "").trim();
                 const memberIds = Array.isArray(info.member_chain_ids) ? info.member_chain_ids : [];
                 const winningCid = terms.winning_chain_id || info.selected_shared_chain_id || rootCid;
@@ -7565,11 +7600,11 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         ${inspectorKvRow("Family Shared Clone:", `<span class="font-mono text-amber-300 font-bold text-xs">${formatBytes(info.real_bytes || terms.shared_storage_bytes || 0)}</span>`)}
                         ${inspectorKvRow("Max Logical Shared Clone:", `<span class="font-mono text-emerald-300">${formatBytes(terms.logical_shared_clone || 0)}</span>`)}
                         ${inspectorKvRow("Winning Chain:", inspectorEllipsisValue(winningCid, "text-sky-300 text-[10px]"))}
-                        ${inspectorKvRow("RF / Compression:", `<span class="font-mono text-cyan-300">${rf} / ${compression}</span>`)}
+                        ${inspectorKvRow("RF / DRR:", `<span class="font-mono text-cyan-300">${formatRfDrrLabel(terms, info)}</span>`)}
                         ${inspectorKvRow("Member Chains:", `<span class="font-mono text-slate-200">${memberIds.length || 1}</span>`)}
                         ${inspectorKvRow("Name Reason:", `<span class="font-mono text-slate-200 text-[10px]">${escapeHtml(info.display_name_reason || terms.display_name_reason || "n/a")}</span>`)}
-                        ${inspectorFormulaRow("Shared Formula:", info.shared_formula_source || "max_logical_shared_clone_x_rf_div_compression")}
-                        <div class="text-[10px] text-slate-400 break-words">max(logical_shared_clone × RF / compression) over chain family</div>
+                        ${inspectorFormulaRow("Shared Formula:", info.shared_formula_source || "max_logical_shared_clone_x_rf_div_drr")}
+                        <div class="text-[10px] text-slate-400 break-words">max(logical_shared_clone × RF / (compression × dedup × erasure_coding)) over chain family</div>
                         ${renderInspectorChainFamilySection(rootCid, memberIds, {
                             rootChainId: rootCid,
                             chainParentById: info.chain_parent_by_id || null,
@@ -7596,7 +7631,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         ${inspectorKvRow("Σ VDisk Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.exclusive_sum || 0)}</span>`)}
                         ${inspectorKvRow("Residual:", `<span class="font-mono text-sky-300">${formatBytes(terms.non_exclusive_bytes || 0)}</span>`)}
                         ${inspectorKvRow("Logical Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.logical_exclusive || stats.logical_exclusive || 0)}</span>`)}
-                        ${inspectorKvRow("RF / Compression:", `<span class="font-mono text-cyan-300">${terms.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || info.compression_ratio || 1}</span>`)}
+                        ${inspectorKvRow("RF / DRR:", `<span class="font-mono text-cyan-300">${formatRfDrrLabel(terms, info)}</span>`)}
                         ${inspectorKvRow("Live Owners:", `<span class="font-mono text-slate-200">${info.live_owner_count != null ? info.live_owner_count : (info.live_owners || []).length}</span>`)}
                         <div class="text-[10px] text-slate-400 break-words">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
                         <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
@@ -7639,8 +7674,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                         ${inspectorKvRow("Σ VDisk Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.exclusive_sum || 0)}</span>`)}
                         ${inspectorKvRow("Residual:", `<span class="font-mono text-sky-300">${formatBytes(terms.non_exclusive_bytes || 0)}</span>`)}
                         ${inspectorKvRow("Logical Exclusive:", `<span class="font-mono text-slate-200">${formatBytes(terms.logical_exclusive || stats.logical_exclusive || 0)}</span>`)}
-                        ${inspectorKvRow("RF / Compression:", `<span class="font-mono text-cyan-300">${terms.replication_factor || leaf.replication_factor || info.replication_factor || 2} / ${terms.compression_ratio || leaf.compression_ratio || info.compression_ratio || 1}</span>`)}
-                        <div class="text-[10px] text-slate-400 break-words">max(chain_usage, Σ thick); vdisks first, residual fills remainder</div>
+                        ${inspectorKvRow("RF / DRR:", `<span class="font-mono text-cyan-300">${formatRfDrrLabel(terms, leaf || info)}</span>`)}
+                        <div class="text-[10px] text-slate-400 break-words">max(chain_usage, Σ thick); ${formatDrrFormulaHint()}</div>
                         <div class="mt-2 pt-2 border-t border-slate-800 space-y-1">
                             <div class="text-[10px] text-slate-400 font-medium">Nested vdisks (${nestVdisks.length}):</div>
                             <div class="space-y-1 max-h-36 overflow-y-auto pr-1">

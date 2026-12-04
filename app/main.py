@@ -336,6 +336,58 @@ def is_live_vdisk(vd) -> bool:
     return False
 
 
+def container_feature_enabled(raw_value) -> bool:
+    """True when ncli container feature field is on (Compression / Fingerprint / Erasure Code)."""
+    s = str(raw_value or "").strip().lower()
+    if not s or s in ("off", "false", "no", "disabled", "none", "n/a", "-"):
+        return False
+    if s in ("on", "true", "yes", "enabled") or s.startswith("on"):
+        return True
+    return False
+
+
+def _safe_positive_ratio(raw, default: float = 1.0) -> float:
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    if val != val or val <= 0:
+        return default
+    return float(val)
+
+
+def resolve_effective_drr_ratios(container: dict, drr: dict) -> dict:
+    """Physical divisor ratios from DRR report, gated by container feature flags.
+
+    physical = logical × RF / (compression × dedup × erasure_coding)
+    Use report ratio only when the matching feature is on; otherwise 1.0:
+      - Compression: on            → compression
+      - Fingerprint On Write: on   → dedup
+      - Erasure Code: on           → erasureCoding
+    """
+    c = container or {}
+    ratios = drr or {}
+    compression_on = container_feature_enabled(c.get("compression"))
+    dedup_on = container_feature_enabled(c.get("fingerprint_on_write"))
+    erasure_on = container_feature_enabled(c.get("erasure_code"))
+
+    compression = _safe_positive_ratio(ratios.get("compression", 1.0)) if compression_on else 1.0
+    dedup = _safe_positive_ratio(ratios.get("dedup", 1.0)) if dedup_on else 1.0
+    erasure = _safe_positive_ratio(ratios.get("erasureCoding", 1.0)) if erasure_on else 1.0
+    combined = compression * dedup * erasure
+    if combined != combined or combined <= 0:
+        combined = 1.0
+    return {
+        "compression_ratio": compression,
+        "dedup_ratio": dedup,
+        "erasure_coding_ratio": erasure,
+        "combined_drr_ratio": combined,
+        "compression_enabled": compression_on,
+        "dedup_enabled": dedup_on,
+        "erasure_coding_enabled": erasure_on,
+    }
+
+
 def compute_base_share(
     chain_id: str,
     chain_vdisk_ids: list,
@@ -344,8 +396,10 @@ def compute_base_share(
     vdisk_lookup: dict,
     replication_factor: int = 2,
     compression_ratio: float = 1.0,
+    dedup_ratio: float = 1.0,
+    erasure_coding_ratio: float = 1.0,
 ) -> dict:
-    """Base Share = (logical_exclusive * RF / compression) - (live + snapshot). Emit only when > 0."""
+    """Base Share = (logical_exclusive * RF / DRR) - (live + snapshot). Emit only when > 0."""
     stats = chain_usage_map.get(chain_id, {}) or {}
     logical_exclusive = int(stats.get("logical_exclusive", 0) or 0)
     logical_shared_clone = int(stats.get("logical_shared_clone", 0) or 0)
@@ -369,14 +423,14 @@ def compute_base_share(
             rf = 2
     except Exception:
         rf = 2
-    try:
-        compression = float(compression_ratio)
-        if compression != compression or compression <= 0:
-            compression = 1.0
-    except Exception:
-        compression = 1.0
+    compression = _safe_positive_ratio(compression_ratio)
+    dedup = _safe_positive_ratio(dedup_ratio)
+    erasure = _safe_positive_ratio(erasure_coding_ratio)
+    combined = compression * dedup * erasure
+    if combined <= 0:
+        combined = 1.0
 
-    scaled_exclusive = (logical_exclusive * rf) / compression
+    scaled_exclusive = (logical_exclusive * rf) / combined
     raw_base_share = scaled_exclusive - (live_bytes + snapshot_bytes)
     base_share = int(max(0, raw_base_share))
     terms = {
@@ -384,13 +438,16 @@ def compute_base_share(
         "logical_shared_clone": logical_shared_clone,
         "replication_factor": rf,
         "compression_ratio": compression,
+        "dedup_ratio": dedup,
+        "erasure_coding_ratio": erasure,
+        "combined_drr_ratio": combined,
         "live_bytes": int(live_bytes),
         "snapshot_bytes": int(snapshot_bytes),
         "scaled_exclusive_bytes": int(scaled_exclusive),
         "raw_base_share": int(raw_base_share),
         "base_share": base_share,
     }
-    source = "logical_exclusive_x_rf_div_compression_minus_live_snap"
+    source = "logical_exclusive_x_rf_div_drr_minus_live_snap"
     if base_share <= 0:
         source = "skipped_non_positive" if raw_base_share <= 0 else source
     return {
@@ -399,6 +456,9 @@ def compute_base_share(
         "source": source,
         "replication_factor": rf,
         "compression_ratio": compression,
+        "dedup_ratio": dedup,
+        "erasure_coding_ratio": erasure,
+        "combined_drr_ratio": combined,
     }
 
 
@@ -422,6 +482,9 @@ def build_base_share_leaf(
         "base_share_formula_terms": computed.get("terms", {}),
         "replication_factor": computed.get("replication_factor"),
         "compression_ratio": computed.get("compression_ratio"),
+        "dedup_ratio": computed.get("dedup_ratio"),
+        "erasure_coding_ratio": computed.get("erasure_coding_ratio"),
+        "combined_drr_ratio": computed.get("combined_drr_ratio"),
         "container_name": container_name,
     }
 
@@ -1912,18 +1975,33 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
         container_children = []
         c_total = 0
         drr = get_container_data_reduction_ratios(data_reduction_map, container_id)
-        compression_ratio = float(drr.get("compression", 1.0) or 1.0)
-        if compression_ratio != compression_ratio or compression_ratio <= 0:
-            compression_ratio = 1.0
+        drr_eff = resolve_effective_drr_ratios(c, drr)
+        compression_ratio = drr_eff["compression_ratio"]
+        dedup_ratio = drr_eff["dedup_ratio"]
+        erasure_coding_ratio = drr_eff["erasure_coding_ratio"]
+        combined_drr_ratio = drr_eff["combined_drr_ratio"]
 
         # --- Stage 1: chain-only Shared Storage + VM/VG Exclusive Storage ---
-        # Family Shared Clone = max(logical_shared_clone * RF / compression) over family.
-        # Exclusive = logical_exclusive * RF / compression; mapped if exactly one live VM/VG owner.
+        # Family Shared Clone = max(logical_shared_clone * RF / DRR) over family.
+        # Exclusive = logical_exclusive * RF / DRR; mapped if exactly one live VM/VG owner.
+        # DRR = compression × dedup × erasure_coding (ratio=1 when feature is off).
         def scale_chain_metric(raw_bytes):
-            return int((int(raw_bytes or 0) * cg.replication_factor) / compression_ratio)
+            return int((int(raw_bytes or 0) * cg.replication_factor) / combined_drr_ratio)
+
+        def _drr_term_fields():
+            return {
+                "replication_factor": cg.replication_factor,
+                "compression_ratio": compression_ratio,
+                "dedup_ratio": dedup_ratio,
+                "erasure_coding_ratio": erasure_coding_ratio,
+                "combined_drr_ratio": combined_drr_ratio,
+                "compression_enabled": drr_eff["compression_enabled"],
+                "dedup_enabled": drr_eff["dedup_enabled"],
+                "erasure_coding_enabled": drr_eff["erasure_coding_enabled"],
+            }
 
         def _member_chain_metrics(member_chain_ids):
-            """Raw curator chain metrics per member (no RF/compression scaling)."""
+            """Raw curator chain metrics per member (no RF/DRR scaling)."""
             out = {}
             for cid in member_chain_ids or []:
                 cid = str(cid or "").strip()
@@ -1953,7 +2031,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             return count
 
         def _family_max_clone(member_chain_ids):
-            """max(logical_shared_clone * RF / compression) across family members."""
+            """max(logical_shared_clone * RF / DRR) across family members."""
             best_bytes = 0
             best_cid = ""
             best_clone = 0
@@ -1976,8 +2054,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 "logical_shared_clone": best_clone,
                 "member_clone_bytes": member_clones,
                 "member_chain_metrics": _member_chain_metrics(member_chain_ids),
-                "replication_factor": cg.replication_factor,
-                "compression_ratio": compression_ratio,
+                **_drr_term_fields(),
             }
 
         def _chain_tree_for_cid(cid):
@@ -2121,8 +2198,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                         "exclusive_sum": exclusive_sum,
                         "recycle_sum": recycle_sum,
                         "non_exclusive_bytes": residual,
-                        "replication_factor": cg.replication_factor,
-                        "compression_ratio": compression_ratio,
+                        **_drr_term_fields(),
                     },
                     "display_source": "counted_minus_vdisk_exclusives",
                     "container_name": cg.container_name,
@@ -2176,13 +2252,12 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             # Keep member_chain_metrics only at top-level on the block (not nested in terms).
             formula_terms = {
                 "logical_shared_clone": logical_shared_clone,
-                "replication_factor": cg.replication_factor,
-                "compression_ratio": compression_ratio,
                 "shared_storage_bytes": shared_bytes,
                 "winning_chain_id": winning_cid,
                 "snapshot_vdisk_count": snapshot_vdisk_count,
-                "formula": "max(logical_shared_clone * RF / compression)",
+                "formula": "max(logical_shared_clone * RF / (compression * dedup * erasure_coding))",
                 "display_name_reason": display_name_reason,
+                **_drr_term_fields(),
             }
             family_shared_blocks.append({
                 "name": display_name,
@@ -2211,11 +2286,10 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 "aggregate_exclusive_bytes": shared_bytes,
                 "shared_storage_bytes": shared_bytes,
                 "shared_clone_usage_bytes": logical_shared_clone,
-                "replication_factor": cg.replication_factor,
-                "compression_ratio": compression_ratio,
-                "shared_formula_source": "max_logical_shared_clone_x_rf_div_compression",
+                **_drr_term_fields(),
+                "shared_formula_source": "max_logical_shared_clone_x_rf_div_drr",
                 "shared_formula_terms": formula_terms,
-                "display_source": "max_logical_shared_clone_x_rf_div_compression",
+                "display_source": "max_logical_shared_clone_x_rf_div_drr",
                 "formatted_size": format_bytes(shared_bytes),
                 "container_name": cg.container_name,
                 "children": [],
@@ -2257,8 +2331,6 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 continue
             formula_terms = {
                 "logical_exclusive": logical_exclusive,
-                "replication_factor": cg.replication_factor,
-                "compression_ratio": compression_ratio,
                 "chain_usage_bytes": chain_usage,
                 "thick_sum_bytes": thick_sum,
                 "counted_bytes": counted,
@@ -2267,7 +2339,8 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 "non_exclusive_bytes": residual,
                 "exclusive_storage_bytes": block_bytes,
                 "has_thick_provision": has_thick_provision,
-                "formula": "max(logical_exclusive * RF / compression, sum(thick_scaled))",
+                "formula": "max(logical_exclusive * RF / (compression * dedup * erasure_coding), sum(thick_scaled))",
+                **_drr_term_fields(),
             }
             chain_stats = {
                 "logical_exclusive": logical_exclusive,
@@ -2279,7 +2352,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             display_source = (
                 "max_chain_usage_or_thick_sum"
                 if has_thick_provision
-                else "logical_exclusive_x_rf_div_compression"
+                else "logical_exclusive_x_rf_div_drr"
             )
             fam_tree = _chain_tree_for_cid(cid)
             fam_members = (
@@ -2323,8 +2396,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                     "chain_parent_by_id": fam_parent_map,
                     "member_chain_metrics": member_chain_metrics,
                     "family_merge_source": getattr(fam_tree, "family_merge_source", None) if fam_tree else None,
-                    "replication_factor": cg.replication_factor,
-                    "compression_ratio": compression_ratio,
+                    **_drr_term_fields(),
                     "container_name": cg.container_name,
                     "live_owners": sorted(owners),
                     "children": nest_children,
@@ -2355,8 +2427,7 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                     "chain_parent_by_id": fam_parent_map,
                     "member_chain_metrics": member_chain_metrics,
                     "family_merge_source": getattr(fam_tree, "family_merge_source", None) if fam_tree else None,
-                    "replication_factor": cg.replication_factor,
-                    "compression_ratio": compression_ratio,
+                    **_drr_term_fields(),
                     "container_name": cg.container_name,
                     "live_owner_count": len(owners),
                     "live_owners": sorted(owners),
@@ -2591,6 +2662,28 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
     sp_used = sp_info.get("used_bytes", total_physical)
     sp_free = sp_info.get("free_bytes", max(sp_capacity - sp_used, 0))
 
+    # Raw discovery totals from live/offline collector (vdisk_config_printer),
+    # with fallback to unique ids parsed from the log when timing is absent.
+    parsed_chain_ids = {
+        str(vd.get("chain_id") or "").strip()
+        for vd in vdisks
+        if str(vd.get("chain_id") or "").strip()
+    }
+    try:
+        raw_vdisk_count = int(collector_timing.get("vdisk_count") or 0)
+    except (TypeError, ValueError):
+        raw_vdisk_count = 0
+    try:
+        raw_chain_count = int(collector_timing.get("chain_count") or 0)
+    except (TypeError, ValueError):
+        raw_chain_count = 0
+    if raw_vdisk_count <= 0:
+        raw_vdisk_count = len(vdisk_by_id)
+    if raw_chain_count <= 0:
+        raw_chain_count = len(parsed_chain_ids)
+    collector_timing["vdisk_count"] = raw_vdisk_count
+    collector_timing["chain_count"] = raw_chain_count
+
     return {
         "status": "success",
         "collector_timing": collector_timing,
@@ -2598,10 +2691,14 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
         "tree": {
             "name": f"Storage Pool: {sp_info.get('name', 'Nutanix_SP')}",
             "formatted_size": format_bytes(sp_capacity),
+            "raw_vdisk_count": raw_vdisk_count,
+            "raw_chain_count": raw_chain_count,
             "children": [
                 {
                     "name": f"Used Space ({format_bytes(sp_used)})",
                     "formatted_size": format_bytes(sp_used),
+                    "raw_vdisk_count": raw_vdisk_count,
+                    "raw_chain_count": raw_chain_count,
                     "children": container_nodes
                 },
                 {

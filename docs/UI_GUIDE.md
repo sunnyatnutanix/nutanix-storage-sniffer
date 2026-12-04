@@ -190,7 +190,7 @@ Shows properties for the current selection. Content depends on type, for example
 
 - **VM / VG** — exclusive sizes list as `exclusive / provisioned` (e.g. `1.64 GiB / 60.00 GiB`)
 - **Exclusive Storage / Snapshots / Files** — usage formula, residual notes, nested vdisks
-- **Family Shared Clone** — root/lineage, RF/compression, member count
+- **Family Shared Clone** — root/lineage, RF/DRR (compression × dedup × erasure coding when enabled), member count
 - **Chain Hierarchy** — root, member count, family tree with metrics
   `excl / exclSnap / live / clone (logical)`
   Hover a chain in that tree to highlight it on the treemap
