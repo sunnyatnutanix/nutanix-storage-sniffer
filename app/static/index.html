@@ -225,6 +225,39 @@
             cursor: crosshair;
         }
 
+        /* Offline log drag-and-drop onto treemap */
+        #canvas-wrapper.is-file-drag {
+            outline: 2px dashed #34d399;
+            outline-offset: -6px;
+            background: rgba(6, 78, 59, 0.18);
+        }
+
+        #canvas-drop-hint {
+            display: none;
+            pointer-events: none;
+            position: absolute;
+            inset: 0;
+            z-index: 28;
+            align-items: center;
+            justify-content: center;
+            background: rgba(2, 6, 23, 0.45);
+        }
+
+        #canvas-wrapper.is-file-drag #canvas-drop-hint {
+            display: flex;
+        }
+
+        #canvas-drop-hint span {
+            padding: 0.75rem 1.25rem;
+            border-radius: 0.5rem;
+            border: 1px solid rgba(52, 211, 153, 0.5);
+            background: rgba(6, 78, 59, 0.85);
+            color: #a7f3d0;
+            font-size: 0.8rem;
+            font-weight: 600;
+            letter-spacing: 0.02em;
+        }
+
         /* Ctrl/Cmd + drag rectangular zoom overlay (viewport-fixed) */
         #treemap-selection-box {
             position: fixed;
@@ -617,9 +650,14 @@
             </div>
         </div>
         <div class="flex-1 overflow-auto p-3">
-                <div class="flex items-center justify-between mb-2">
+                <div class="flex items-center justify-between mb-2 gap-2 flex-wrap">
                     <h3 id="offline-analysis-detail-title" class="text-xs font-bold text-sky-300">Section Detail</h3>
-                    <span id="offline-analysis-detail-meta" class="text-[11px] text-slate-500 font-mono"></span>
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <span id="offline-analysis-detail-meta" class="text-[11px] text-slate-500 font-mono"></span>
+                        <button id="offline-analysis-export-btn" type="button" onclick="exportOfflineAnalysisCsv()"
+                                class="hidden px-2.5 py-1 rounded border border-emerald-700/60 bg-emerald-900/30 text-emerald-200 text-[11px] font-semibold hover:bg-emerald-800/40 transition"
+                                title="Export current table to CSV">Export CSV</button>
+                    </div>
                 </div>
                 <div id="offline-analysis-detail-content" class="text-[11px] leading-5 font-mono whitespace-pre-wrap break-all bg-slate-900 border border-slate-800 rounded p-3 text-slate-200 min-h-[120px]">Select a section on the left.</div>
         </div>
@@ -660,17 +698,25 @@
                            value="200000">
                     <button type="submit" id="scan-btn"
                             class="w-24 shrink-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-sky-400 transition flex items-center justify-center">
-                        Analyze
+                        Scan
                     </button>
                 </form>
 
                 <form id="offline-form" onsubmit="uploadOfflineFile(event)" class="hidden flex items-stretch gap-2 text-xs w-full h-full">
-                    <button type="button" id="copy-script-btn" onclick="copyOfflineCommand()"
-                            class="flex-1 min-w-0 basis-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-white transition flex items-center justify-center gap-1.5"
-                            title="Download offline collector script">
-                        <span class="leading-none">↓</span>
-                        <span id="copy-script-label" class="truncate">script</span>
-                    </button>
+                    <div class="flex items-stretch gap-1.5 flex-1 min-w-0 basis-0 h-full">
+                        <button type="button" id="download-script-btn" onclick="downloadOfflineScript()"
+                                class="flex-1 min-w-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-2 rounded text-white transition flex items-center justify-center gap-1"
+                                title="Download offline collector script">
+                            <span class="leading-none">↓</span>
+                            <span id="download-script-label" class="truncate">script</span>
+                        </button>
+                        <button type="button" id="copy-script-btn" onclick="copyOfflineScriptToClipboard()"
+                                class="flex-1 min-w-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-2 rounded text-white transition flex items-center justify-center gap-1"
+                                title="Copy entire offline collector script to clipboard">
+                            <span class="leading-none">📋</span>
+                            <span id="copy-script-label" class="truncate">copy</span>
+                        </button>
+                    </div>
                     <input type="file" id="offline_file" accept=".log,.txt,.gz,application/gzip" class="hidden" onchange="onOfflineFileSelected()">
                     <button type="button" id="offline-file-btn" onclick="document.getElementById('offline_file').click()"
                             class="flex-1 min-w-0 basis-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-slate-200 transition flex items-center justify-center gap-1.5"
@@ -680,7 +726,7 @@
                     </button>
                     <button type="submit" id="upload-btn"
                             class="w-24 shrink-0 h-full bg-slate-700 hover:bg-slate-600 font-semibold px-3 rounded text-emerald-400 transition flex items-center justify-center">
-                        Analyze
+                        Scan
                     </button>
                 </form>
             </div>
@@ -764,6 +810,7 @@
             </div>
 
             <div class="flex-1 relative overflow-hidden w-full" id="canvas-wrapper">
+                <div id="canvas-drop-hint" aria-hidden="true"><span>Drop offline log (.gz / .log / .txt) to analyze</span></div>
                 <div id="status-overlay" class="hidden absolute inset-0 bg-slate-950/20 z-30 flex flex-col items-center justify-center space-y-3 p-6 text-center">
                     <div id="spinner" class="w-8 h-8 border-4 border-sky-500 border-t-transparent rounded-full animate-spin"></div>
                     <p id="status-text" class="text-sm font-semibold text-sky-400">Analyzing storage usage...</p>
@@ -965,9 +1012,26 @@
         let activeOfflineSectionIndex = 0;
         let breadcrumbMode = "path";
 
-        function copyOfflineCommand() {
-            const btn = document.getElementById("copy-script-btn");
-            const label = document.getElementById("copy-script-label");
+        function flashOfflineScriptButton(btnId, labelId, doneText, restoreText) {
+            const btn = document.getElementById(btnId);
+            const label = document.getElementById(labelId);
+            if (!btn) return;
+            const restore = restoreText || (labelId.includes("copy") ? "copy" : "script");
+            btn.disabled = true;
+            if (label) label.textContent = doneText;
+            btn.classList.add("text-emerald-400");
+            btn.classList.remove("text-white", "text-rose-400");
+            setTimeout(() => {
+                if (label) label.textContent = restore;
+                btn.classList.remove("text-emerald-400");
+                btn.classList.add("text-white");
+                btn.disabled = false;
+            }, 1400);
+        }
+
+        function downloadOfflineScript() {
+            const btn = document.getElementById("download-script-btn");
+            const label = document.getElementById("download-script-label");
             if (btn) {
                 btn.disabled = true;
                 if (label) label.textContent = "...";
@@ -978,278 +1042,38 @@
             document.body.appendChild(a);
             a.click();
             document.body.removeChild(a);
+            setTimeout(() => {
+                flashOfflineScriptButton("download-script-btn", "download-script-label", "done", "script");
+            }, 150);
+        }
+
+        async function copyOfflineScriptToClipboard() {
+            const btn = document.getElementById("copy-script-btn");
+            const label = document.getElementById("copy-script-label");
             if (btn) {
-                setTimeout(() => {
-                    if (label) label.textContent = "done";
-                    btn.classList.add("text-emerald-400");
-                    btn.classList.remove("text-white");
+                btn.disabled = true;
+                if (label) label.textContent = "...";
+            }
+            try {
+                const resp = await fetch("/api/offline-script");
+                if (!resp.ok) throw new Error(`Failed to fetch script (${resp.status})`);
+                const scriptText = await resp.text();
+                if (!scriptText || !String(scriptText).trim()) throw new Error("Empty script response");
+                await writeClipboardText(scriptText);
+                flashOfflineScriptButton("copy-script-btn", "copy-script-label", "copied", "copy");
+            } catch (err) {
+                if (label) label.textContent = "fail";
+                if (btn) {
+                    btn.classList.add("text-rose-400");
+                    btn.classList.remove("text-white", "text-emerald-400");
                     setTimeout(() => {
-                        if (label) label.textContent = "script";
-                        btn.classList.remove("text-emerald-400");
+                        if (label) label.textContent = "copy";
+                        btn.classList.remove("text-rose-400");
                         btn.classList.add("text-white");
                         btn.disabled = false;
-                    }, 1400);
-                }, 150);
-            }
-            return;
-            const pythonScript = String.raw`#!/usr/bin/env python
-# OFFLINE_COLLECTOR_VERSION: v2026-08-22-opt-1
-from __future__ import print_function
-import subprocess
-import re
-import os
-import json
-import time
-from concurrent.futures import ThreadPoolExecutor
-
-def run_cmd(cmd, timeout_sec=60):
-    try:
-        env_setup = (
-            "export PATH=/usr/local/nutanix/bin:/home/nutanix/cluster/bin:/home/nutanix/bin:$PATH; "
-            "source /etc/profile >/dev/null 2>&1; "
-            "source ~/.bashrc >/dev/null 2>&1; "
-        )
-        full_cmd = env_setup + cmd
-        p = subprocess.Popen(
-            full_cmd,
-            shell=True,
-            executable="/bin/bash",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        out, err = p.communicate(timeout=timeout_sec)
-        res = ""
-        if out:
-            res += out.decode("utf-8", "ignore")
-        if err:
-            err_str = err.decode("utf-8", "ignore")
-            if "Using curator master" not in err_str:
-                res += "\n[STDERR]\n" + err_str
-        return res
-    except subprocess.TimeoutExpired:
-        p.kill()
-        return "[TIMEOUT] Command expired after %ss: %s" % (timeout_sec, cmd)
-    except Exception as e:
-        return "[ERROR] " + str(e)
-
-def run_binary(binary_cmd, timeout_sec=90):
-    parts = binary_cmd.split(" ", 1)
-    bin_name = parts[0]
-    args = " " + parts[1] if len(parts) > 1 else ""
-    possible_paths = [
-        "/home/nutanix/cluster/bin/" + bin_name,
-        "/usr/local/nutanix/bin/" + bin_name,
-        "/home/nutanix/bin/" + bin_name,
-        bin_name,
-    ]
-    for path in possible_paths:
-        full_cmd = path + args
-        res = run_cmd(full_cmd, timeout_sec=timeout_sec)
-        clean_res = res.strip()
-        if (
-            clean_res
-            and "command not found" not in clean_res
-            and "No such file" not in clean_res
-            and not clean_res.startswith("[STDERR]")
-        ):
-            return res
-    return ""
-
-def get_bool_env(name, default=False):
-    v = os.environ.get(name, "")
-    if not v:
-        return default
-    return str(v).strip().lower() in ("1", "true", "yes", "y", "on")
-
-def get_int_env(name, default):
-    try:
-        return int(os.environ.get(name, str(default)))
-    except Exception:
-        return default
-
-def run_batch_with_retry(batch_idx, ids_chunk, cmd_prefix, timeout_sec=240, retry_chunk_size=40):
-    if not ids_chunk:
-        return batch_idx, ""
-    cmd = cmd_prefix + ",".join(ids_chunk)
-    out = run_cmd(cmd, timeout_sec=timeout_sec)
-    out_l = out.lower()
-    has_failure = ("[timeout]" in out_l) or ("[error]" in out_l)
-    if (not has_failure) or len(ids_chunk) <= retry_chunk_size:
-        return batch_idx, out
-    sub_rows = []
-    for i in range(0, len(ids_chunk), retry_chunk_size):
-        sub = ids_chunk[i:i + retry_chunk_size]
-        sub_cmd = cmd_prefix + ",".join(sub)
-        sub_out = run_cmd(sub_cmd, timeout_sec=timeout_sec)
-        sub_rows.append(sub_out)
-    return batch_idx, "\n".join(sub_rows)
-
-def run_chunked_parallel(ids, chunk_size, max_workers, cmd_prefix, timeout_sec=240, retry_chunk_size=40):
-    if not ids:
-        return ""
-    batches = [(i // chunk_size + 1, ids[i:i + chunk_size]) for i in range(0, len(ids), chunk_size)]
-    with ThreadPoolExecutor(max_workers=max_workers) as ex:
-        results = list(ex.map(
-            lambda t: run_batch_with_retry(
-                t[0], t[1], cmd_prefix,
-                timeout_sec=timeout_sec,
-                retry_chunk_size=retry_chunk_size
-            ),
-            batches
-        ))
-    results.sort(key=lambda x: x[0])
-    return "\n".join(r[1] for r in results if r[1])
-
-FAST_MODE = get_bool_env("FAST_MODE", False)
-SKIP_NFS_LS = get_bool_env("SKIP_NFS_LS", False)
-MAX_CONTAINERS = get_int_env("MAX_CONTAINERS", 0)
-NFS_WORKERS = max(1, get_int_env("NFS_WORKERS", 4))
-CURATOR_WORKERS = max(1, get_int_env("CURATOR_WORKERS", 4))
-CURATOR_VDISK_CHUNK = max(1, get_int_env("CURATOR_VDISK_CHUNK", 80 if FAST_MODE else 120))
-CURATOR_CHAIN_CHUNK = max(1, get_int_env("CURATOR_CHAIN_CHUNK", 80 if FAST_MODE else 120))
-CURATOR_RETRY_CHUNK = max(1, get_int_env("CURATOR_RETRY_CHUNK", 30 if FAST_MODE else 40))
-collector_timing = {}
-
-print("[1/8] Collecting core NCLI + vdisk metadata...")
-t0 = time.time()
-ncli_ctr = run_cmd("ncli container ls", timeout_sec=90)
-ncli_vm = run_cmd("ncli vm ls", timeout_sec=120)
-ncli_vg = run_cmd("ncli volume-group ls", timeout_sec=120)
-ncli_sp = run_cmd("ncli storagepool ls", timeout_sec=60)
-vdisk_cfg = run_binary("vdisk_config_printer -skip_shell_vdisks", timeout_sec=120)
-collector_timing["core_query_sec"] = round(time.time() - t0, 3)
-
-print("[2/8] Collecting per-container nfs_ls sections...")
-container_names = []
-for m in re.finditer(r"^\s*Name\s*:\s*([^\n]+)", ncli_ctr, re.MULTILINE):
-    nm = m.group(1).strip()
-    if nm and nm not in container_names:
-        container_names.append(nm)
-nfs_ls_sections = []
-if MAX_CONTAINERS > 0:
-    container_names = container_names[:MAX_CONTAINERS]
-if SKIP_NFS_LS:
-    nfs_ls_out = ""
-    collector_timing["nfs_ls_sec"] = 0.0
-else:
-    t0 = time.time()
-    def collect_nfs(cname):
-        nfs_cmd = "nfs_ls -liaRh '/%s'" % cname.replace("'", "'\\''")
-        nfs_out = run_cmd(nfs_cmd, timeout_sec=120 if FAST_MODE else 180)
-        return cname, "###CONTAINER:%s\n%s\n###CONTAINER_END###" % (cname, nfs_out)
-
-    with ThreadPoolExecutor(max_workers=NFS_WORKERS) as ex:
-        nfs_rows = list(ex.map(collect_nfs, container_names))
-    nfs_rows.sort(key=lambda x: x[0])
-    nfs_ls_out = "\n".join([r[1] for r in nfs_rows])
-    collector_timing["nfs_ls_sec"] = round(time.time() - t0, 3)
-
-print("[3/8] Parsing IDs for curator batching...")
-raw_vdisk_ids = sorted(
-    set(re.findall(r"^\s*vdisk_id\s*:\s*(\d+)", vdisk_cfg, re.MULTILINE)),
-    key=lambda x: int(x),
-)
-raw_chain_ids = sorted(
-    set(re.findall(r"^\s*chain_id\s*:\s*\"([0-9a-fA-F-]{36})\"", vdisk_cfg, re.MULTILINE))
-)
-
-def run_curator_vdisk_usage(vdisk_ids, chunk_size=120):
-    return run_chunked_parallel(
-        vdisk_ids,
-        chunk_size=chunk_size,
-        max_workers=CURATOR_WORKERS,
-        cmd_prefix="curator_cli get_vdisk_usage lookup_vdisk_ids=",
-        timeout_sec=240 if not FAST_MODE else 180,
-        retry_chunk_size=CURATOR_RETRY_CHUNK
-    )
-
-def run_curator_chain_usage(chain_ids, chunk_size=120):
-    return run_chunked_parallel(
-        chain_ids,
-        chunk_size=chunk_size,
-        max_workers=CURATOR_WORKERS,
-        cmd_prefix="curator_cli get_vdisk_chain_usage lookup_chain_ids=",
-        timeout_sec=240 if not FAST_MODE else 180,
-        retry_chunk_size=CURATOR_RETRY_CHUNK
-    )
-
-print("[4/8] Querying curator vdisk usage...")
-t0 = time.time()
-curator_out = run_curator_vdisk_usage(raw_vdisk_ids, chunk_size=CURATOR_VDISK_CHUNK)
-collector_timing["curator_vdisk_sec"] = round(time.time() - t0, 3)
-print("[5/8] Querying curator chain usage...")
-t0 = time.time()
-curator_chain_out = run_curator_chain_usage(raw_chain_ids, chunk_size=CURATOR_CHAIN_CHUNK)
-collector_timing["curator_chain_sec"] = round(time.time() - t0, 3)
-print("[6/9] Querying curator garbage report...")
-t0 = time.time()
-curator_garbage_out = run_binary("curator_cli display_garbage_report", timeout_sec=180)
-collector_timing["curator_garbage_sec"] = round(time.time() - t0, 3)
-print("[7/9] Querying curator data reduction report...")
-t0 = time.time()
-curator_data_reduction_out = run_binary("curator_cli display_data_reduction_report", timeout_sec=180)
-collector_timing["curator_data_reduction_sec"] = round(time.time() - t0, 3)
-collector_timing["container_count"] = len(container_names)
-collector_timing["vdisk_count"] = len(raw_vdisk_ids)
-collector_timing["chain_count"] = len(raw_chain_ids)
-collector_timing["fast_mode"] = FAST_MODE
-collector_timing["skip_nfs_ls"] = SKIP_NFS_LS
-collector_timing["collector_workers"] = {"nfs": NFS_WORKERS, "curator": CURATOR_WORKERS}
-collector_timing["collector_chunk"] = {"vdisk": CURATOR_VDISK_CHUNK, "chain": CURATOR_CHAIN_CHUNK, "retry": CURATOR_RETRY_CHUNK}
-
-out_filename = "vdisk_sniffer_offline.log"
-print("[8/9] Writing output to %s..." % out_filename)
-with open(out_filename, "w") as f:
-    f.write("===VDISK_CFG_START===\n" + vdisk_cfg + "\n")
-    f.write("===NCLI_SP_START===\n" + ncli_sp + "\n")
-    f.write("===NCLI_VM_START===\n" + ncli_vm + "\n")
-    f.write("===NCLI_VG_START===\n" + ncli_vg + "\n")
-    f.write("===NCLI_CTR_START===\n" + ncli_ctr + "\n")
-    f.write("===NFS_LS_START===\n" + nfs_ls_out + "\n")
-    f.write("===CURATOR_START===\n" + curator_out + "\n")
-    f.write("===CURATOR_CHAIN_USAGE_START===\n" + curator_chain_out + "\n")
-    f.write("===CURATOR_GARBAGE_START===\n" + curator_garbage_out + "\n")
-    f.write("===CURATOR_DATA_REDUCTION_START===\n" + curator_data_reduction_out + "\n")
-    f.write("===COLLECTOR_TIMING_START===\n" + json.dumps(collector_timing) + "\n")
-
-print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
-
-            function showSuccess() {
-                const btn = document.getElementById("copy-script-btn");
-                const originalText = btn.innerHTML;
-                btn.textContent = "Copied!";
-                btn.classList.add("text-emerald-400");
-                btn.classList.remove("text-white");
-                setTimeout(() => {
-                    btn.innerHTML = originalText;
-                    btn.classList.remove("text-emerald-400");
-                    btn.classList.add("text-white");
-                }, 2000);
-            }
-
-            if (navigator.clipboard && window.isSecureContext) {
-                navigator.clipboard.writeText(pythonScript).then(showSuccess).catch(err => {
-                    fallbackCopyTextToClipboard(pythonScript);
-                });
-            } else {
-                fallbackCopyTextToClipboard(pythonScript);
-            }
-
-            function fallbackCopyTextToClipboard(text) {
-                const textArea = document.createElement("textarea");
-                textArea.value = text;
-                textArea.style.top = "0";
-                textArea.style.left = "0";
-                textArea.style.position = "fixed";
-                document.body.appendChild(textArea);
-                textArea.focus();
-                textArea.select();
-
-                try {
-                    const successful = document.execCommand('copy');
-                    if (successful) showSuccess();
-                } catch (err) {}
-                document.body.removeChild(textArea);
+                    }, 1600);
+                }
+                console.warn("copyOfflineScriptToClipboard failed:", err);
             }
         }
 
@@ -1774,6 +1598,22 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const mut = String(data.mutability_state ?? "").trim().toLowerCase();
             return !mut || mut === "n/a" || mut === "na" || mut === "none"
                 || mut === "null" || mut === "undefined";
+        }
+
+        /** Live mutability for VM/VG Live Usage: exclude Immutable / ImmutableSnapshot. */
+        function isLiveMutabilityVdisk(data) {
+            if (!data || data.vdisk_id === undefined || data.vdisk_id === null) return false;
+            if (data.is_snapshot === true) return false;
+            const mut = String(data.mutability_state ?? "").trim();
+            if (mut.includes("Immutable") || mut.toLowerCase().includes("immutable")) return false;
+            return true;
+        }
+
+        function sortVdiskIdAsc(aId, bId) {
+            const ai = Number(aId);
+            const bi = Number(bId);
+            if (Number.isFinite(ai) && Number.isFinite(bi)) return ai - bi;
+            return String(aId).localeCompare(String(bId));
         }
 
         function resolveVdiskMutabilityCategory(data) {
@@ -2438,6 +2278,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 document.getElementById("offline-analysis-detail-title").textContent = "Section Detail";
                 document.getElementById("offline-analysis-detail-meta").textContent = "";
                 document.getElementById("offline-analysis-detail-content").textContent = "Select a section tab above.";
+                offlineTableState = null;
+                setOfflineAnalysisExportVisible(false);
                 return;
             }
 
@@ -2994,6 +2836,45 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             });
         }
 
+        function setOfflineAnalysisExportVisible(visible) {
+            const btn = document.getElementById("offline-analysis-export-btn");
+            if (!btn) return;
+            btn.classList.toggle("hidden", !visible);
+        }
+
+        function csvEscapeCell(val) {
+            const s = String(val ?? "");
+            if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+            return s;
+        }
+
+        function exportOfflineAnalysisCsv() {
+            if (!offlineTableState || !Array.isArray(offlineTableState.rows) || !offlineTableState.rows.length) return;
+            const columns = offlineTableState.columns || [];
+            if (!columns.length) return;
+            const sortedRows = sortOfflineTableRows(
+                offlineTableState.rows,
+                offlineTableState.sortColumn,
+                offlineTableState.sortDirection
+            );
+            const lines = [
+                columns.map(csvEscapeCell).join(","),
+                ...sortedRows.map(row => columns.map(c => csvEscapeCell(row[c])).join(",")),
+            ];
+            const blob = new Blob([lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+            const safeTitle = String(offlineTableState.title || "offline-table")
+                .replace(/[^\w.-]+/g, "_")
+                .replace(/^_+|_+$/g, "") || "offline-table";
+            const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+            const a = document.createElement("a");
+            a.href = URL.createObjectURL(blob);
+            a.download = `${safeTitle}_${stamp}.csv`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+        }
+
         function sortOfflineAnalysisTable(column) {
             if (!offlineTableState) return;
             if (offlineTableState.sortColumn === column) {
@@ -3007,15 +2888,45 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 offlineTableState.rows,
                 offlineTableState.preferredColumns,
                 offlineTableState.sortColumn,
-                offlineTableState.sortDirection
+                offlineTableState.sortDirection,
+                1,
+                offlineTableState.pageSize
             );
         }
 
-        function renderDataTable(title, rows, preferredColumns = [], sortColumn = null, sortDirection = null) {
+        function setOfflineAnalysisPage(page) {
+            if (!offlineTableState) return;
+            renderDataTable(
+                offlineTableState.title,
+                offlineTableState.rows,
+                offlineTableState.preferredColumns,
+                offlineTableState.sortColumn,
+                offlineTableState.sortDirection,
+                page,
+                offlineTableState.pageSize
+            );
+        }
+
+        function setOfflineAnalysisPageSize(size) {
+            if (!offlineTableState) return;
+            const nextSize = Math.max(10, Number(size) || 100);
+            renderDataTable(
+                offlineTableState.title,
+                offlineTableState.rows,
+                offlineTableState.preferredColumns,
+                offlineTableState.sortColumn,
+                offlineTableState.sortDirection,
+                1,
+                nextSize
+            );
+        }
+
+        function renderDataTable(title, rows, preferredColumns = [], sortColumn = null, sortDirection = null, page = 1, pageSize = null) {
             const container = document.getElementById("offline-analysis-detail-content");
             if (!rows || rows.length === 0) {
                 container.innerHTML = `<div class="text-slate-500 italic">No rows parsed.</div>`;
                 offlineTableState = null;
+                setOfflineAnalysisExportVisible(false);
                 return;
             }
 
@@ -3027,8 +2938,21 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             const effectiveSortDirection = effectiveSortColumn ? (sortDirection || "asc") : null;
             const sortedRows = sortOfflineTableRows(rows, effectiveSortColumn, effectiveSortDirection);
 
-            const maxRows = 1000;
-            const visibleRows = sortedRows.slice(0, maxRows);
+            const pageSizeOptions = [50, 100, 250, 500, 1000];
+            let effectivePageSize = Number(pageSize);
+            if (!Number.isFinite(effectivePageSize) || effectivePageSize <= 0) {
+                effectivePageSize = (offlineTableState && offlineTableState.pageSize) || 100;
+            }
+            if (!pageSizeOptions.includes(effectivePageSize)) {
+                pageSizeOptions.push(effectivePageSize);
+                pageSizeOptions.sort((a, b) => a - b);
+            }
+            const totalRows = sortedRows.length;
+            const totalPages = Math.max(1, Math.ceil(totalRows / effectivePageSize));
+            const effectivePage = Math.min(Math.max(1, Number(page) || 1), totalPages);
+            const startIdx = (effectivePage - 1) * effectivePageSize;
+            const endIdx = Math.min(totalRows, startIdx + effectivePageSize);
+            const visibleRows = sortedRows.slice(startIdx, endIdx);
 
             const headerHtml = columns.map(c => {
                 const isActive = effectiveSortColumn === c;
@@ -3043,11 +2967,39 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 return `<tr class="hover:bg-slate-800/60">${cells}</tr>`;
             }).join("");
 
+            const pageSizeSelect = pageSizeOptions.map(sz =>
+                `<option value="${sz}" ${sz === effectivePageSize ? "selected" : ""}>${sz}</option>`
+            ).join("");
+
             container.innerHTML = `
-                <div class="mb-2 text-[11px]">
-                    <span class="text-emerald-300 font-semibold">${escapeHtml(title)}</span>
-                    <span class="text-slate-500"> • ${sortedRows.length} rows • ${columns.length} columns</span>
-                    ${sortedRows.length > maxRows ? `<span class="text-amber-300"> • showing first ${maxRows}</span>` : ""}
+                <div class="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div>
+                        <span class="text-emerald-300 font-semibold">${escapeHtml(title)}</span>
+                        <span class="text-slate-500"> • ${totalRows} rows • ${columns.length} columns</span>
+                        <span class="text-slate-500"> • showing ${totalRows ? (startIdx + 1) : 0}–${endIdx}</span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <label class="text-slate-400 flex items-center gap-1">
+                            Rows
+                            <select onchange="setOfflineAnalysisPageSize(this.value)"
+                                    class="bg-slate-900 border border-slate-700 text-slate-200 rounded px-1.5 py-0.5 text-[11px]">
+                                ${pageSizeSelect}
+                            </select>
+                        </label>
+                        <button type="button" onclick="setOfflineAnalysisPage(${effectivePage - 1})"
+                                ${effectivePage <= 1 ? "disabled" : ""}
+                                class="px-2 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed hover:border-slate-500">Prev</button>
+                        <span class="text-slate-300 font-mono">Page
+                            <input type="number" min="1" max="${totalPages}" value="${effectivePage}"
+                                   onchange="setOfflineAnalysisPage(this.value)"
+                                   onkeydown="if(event.key==='Enter'){event.preventDefault();setOfflineAnalysisPage(this.value);}"
+                                   class="w-14 mx-1 bg-slate-900 border border-slate-700 text-slate-200 rounded px-1 py-0.5 text-center">
+                            / ${totalPages}
+                        </span>
+                        <button type="button" onclick="setOfflineAnalysisPage(${effectivePage + 1})"
+                                ${effectivePage >= totalPages ? "disabled" : ""}
+                                class="px-2 py-0.5 rounded border border-slate-700 bg-slate-900 text-slate-200 disabled:opacity-40 disabled:cursor-not-allowed hover:border-slate-500">Next</button>
+                    </div>
                 </div>
                 <div class="overflow-auto border border-slate-800 rounded max-h-[60vh] bg-slate-950">
                     <table class="w-full text-[11px] font-mono">
@@ -3061,9 +3013,13 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 title,
                 rows,
                 preferredColumns,
+                columns,
                 sortColumn: effectiveSortColumn,
-                sortDirection: effectiveSortDirection
+                sortDirection: effectiveSortDirection,
+                page: effectivePage,
+                pageSize: effectivePageSize,
             };
+            setOfflineAnalysisExportVisible(true);
         }
 
         function showOfflineSectionDetail(index) {
@@ -3206,6 +3162,8 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 return;
             }
 
+            offlineTableState = null;
+            setOfflineAnalysisExportVisible(false);
             document.getElementById("offline-analysis-detail-content").innerHTML =
                 `<pre class="text-[11px] leading-5 font-mono whitespace-pre-wrap break-all text-slate-200">${escapeHtml(sec.content || "(empty section)")}</pre>`;
         }
@@ -3333,6 +3291,7 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             loadThemeTextStyle();
             initSidebarResizer();
             initSidebarVResizer();
+            initTreemapOfflineDrop();
             const savedIp = localStorage.getItem("vdisk_sniffer_ip");
             if (savedIp) document.getElementById("cvm_ip").value = savedIp;
         });
@@ -3343,6 +3302,92 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             if (!label) return;
             const file = fileInput && fileInput.files && fileInput.files[0];
             label.textContent = file ? file.name : "Upload file";
+        }
+
+        function isOfflineLogFile(file) {
+            if (!file) return false;
+            const name = String(file.name || "").toLowerCase();
+            const type = String(file.type || "").toLowerCase();
+            if (name.endsWith(".gz") || name.endsWith(".log") || name.endsWith(".txt")) return true;
+            return type === "application/gzip" || type === "application/x-gzip" || type === "text/plain";
+        }
+
+        function assignOfflineFileInput(file) {
+            const fileInput = document.getElementById("offline_file");
+            if (!fileInput || !file) return;
+            const dt = new DataTransfer();
+            dt.items.add(file);
+            fileInput.files = dt.files;
+            onOfflineFileSelected();
+        }
+
+        function dragEventHasFiles(evt) {
+            const types = evt && evt.dataTransfer && evt.dataTransfer.types;
+            if (!types) return false;
+            return Array.from(types).includes("Files");
+        }
+
+        function setTreemapFileDragActive(active) {
+            const wrapper = document.getElementById("canvas-wrapper");
+            if (!wrapper) return;
+            wrapper.classList.toggle("is-file-drag", !!active);
+        }
+
+        async function handleTreemapOfflineDrop(event) {
+            event.preventDefault();
+            event.stopPropagation();
+            setTreemapFileDragActive(false);
+
+            const files = event.dataTransfer && event.dataTransfer.files
+                ? Array.from(event.dataTransfer.files)
+                : [];
+            const file = files.find(isOfflineLogFile);
+            if (!file) {
+                const errorBox = document.getElementById("error-box");
+                const statusText = document.getElementById("status-text");
+                const spinner = document.getElementById("spinner");
+                showStatusOverlay("Drop rejected");
+                if (spinner) spinner.classList.add("hidden");
+                if (statusText) statusText.textContent = "Invalid file";
+                if (errorBox) {
+                    errorBox.classList.remove("hidden");
+                    errorBox.textContent = "Drop a .gz, .log, or .txt offline log file to analyze.";
+                }
+                return;
+            }
+
+            switchMode("file");
+            assignOfflineFileInput(file);
+            await startOfflineUpload(file);
+        }
+
+        function initTreemapOfflineDrop() {
+            const wrapper = document.getElementById("canvas-wrapper");
+            if (!wrapper || wrapper.dataset.dropBound === "1") return;
+            wrapper.dataset.dropBound = "1";
+            let dragDepth = 0;
+
+            wrapper.addEventListener("dragenter", (evt) => {
+                if (!dragEventHasFiles(evt)) return;
+                evt.preventDefault();
+                dragDepth += 1;
+                setTreemapFileDragActive(true);
+            });
+            wrapper.addEventListener("dragover", (evt) => {
+                if (!dragEventHasFiles(evt)) return;
+                evt.preventDefault();
+                if (evt.dataTransfer) evt.dataTransfer.dropEffect = "copy";
+                setTreemapFileDragActive(true);
+            });
+            wrapper.addEventListener("dragleave", (evt) => {
+                if (!dragEventHasFiles(evt)) return;
+                dragDepth = Math.max(0, dragDepth - 1);
+                if (dragDepth === 0) setTreemapFileDragActive(false);
+            });
+            wrapper.addEventListener("drop", (evt) => {
+                dragDepth = 0;
+                handleTreemapOfflineDrop(evt);
+            });
         }
 
         async function readOfflineFileText(file) {
@@ -3363,21 +3408,18 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
             return await new Response(stream).text();
         }
 
-        async function uploadOfflineFile(event) {
-            event.preventDefault();
-            const fileInput = document.getElementById("offline_file");
-            if (!fileInput.files || fileInput.files.length === 0) return;
-            const offlineFile = fileInput.files[0];
+        async function startOfflineUpload(offlineFile) {
+            if (!offlineFile) return;
 
             const btn = document.getElementById("upload-btn");
             const spinner = document.getElementById("spinner");
             const statusText = document.getElementById("status-text");
             const errorBox = document.getElementById("error-box");
 
-            btn.disabled = true;
+            if (btn) btn.disabled = true;
             clearAnalysisUI();
             showStatusOverlay("Uploading offline log…");
-            errorBox.classList.add("hidden");
+            if (errorBox) errorBox.classList.add("hidden");
 
             const formData = new FormData();
             // Upload original bytes (compressed .gz stays compressed on the wire).
@@ -3394,10 +3436,12 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 });
                 const startData = await startResp.json();
                 if (!startResp.ok) {
-                    spinner.classList.add("hidden");
-                    statusText.textContent = "File Error";
-                    errorBox.classList.remove("hidden");
-                    errorBox.textContent = startData.detail || JSON.stringify(startData, null, 2);
+                    if (spinner) spinner.classList.add("hidden");
+                    if (statusText) statusText.textContent = "File Error";
+                    if (errorBox) {
+                        errorBox.classList.remove("hidden");
+                        errorBox.textContent = startData.detail || JSON.stringify(startData, null, 2);
+                    }
                     return;
                 }
                 const jobId = startData.job_id || startData.scan_id;
@@ -3410,13 +3454,22 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 applyClientRenderProgress(finalData);
 
             } catch (err) {
-                spinner.classList.add("hidden");
-                statusText.textContent = "Client / Network Error";
-                errorBox.classList.remove("hidden");
-                errorBox.textContent = err.message;
+                if (spinner) spinner.classList.add("hidden");
+                if (statusText) statusText.textContent = "Client / Network Error";
+                if (errorBox) {
+                    errorBox.classList.remove("hidden");
+                    errorBox.textContent = err.message;
+                }
             } finally {
-                btn.disabled = false;
+                if (btn) btn.disabled = false;
             }
+        }
+
+        async function uploadOfflineFile(event) {
+            event.preventDefault();
+            const fileInput = document.getElementById("offline_file");
+            if (!fileInput.files || fileInput.files.length === 0) return;
+            await startOfflineUpload(fileInput.files[0]);
         }
 
         function resetHierarchyTreeState() {
@@ -7390,50 +7443,57 @@ print("[9/9] DONE: upload 'vdisk_sniffer_offline.log' to VDisk Sniffer.")`;
                 }
 
                 if (isVmGroupNode || isVgGroupNode) {
-                    const ownerLabel = isVmGroupNode ? "VM" : "VG";
                     const borderClass = isVmGroupNode ? "border-sky-500/30" : "border-violet-500/30";
                     const titleClass = isVmGroupNode ? "text-sky-300" : "text-violet-300";
-                    const barClass = isVmGroupNode ? "bg-sky-500" : "bg-violet-500";
-                    const ownerRows = d.leaves()
+                    const liveBarClass = isVmGroupNode ? "bg-emerald-500" : "bg-violet-400";
+                    const liveRows = d.leaves()
                         .filter(leaf => leaf.data && leaf.data.vdisk_id !== undefined && leaf.data.vdisk_id !== null)
+                        .filter(leaf => isLiveMutabilityVdisk(leaf.data))
                         .map(leaf => {
-                            const exclusiveBytes = Number(
-                                leaf.data.real_bytes != null ? leaf.data.real_bytes : getRealNodeSum(leaf)
-                            );
                             const provisionBytes = Number(leaf.data.vdisk_size || 0);
+                            const chainId = String(leaf.data.chain_id || "").trim();
+                            const fromLeaf = Number((leaf.data.chain_stats || {}).logical_live || 0);
+                            const liveBytes = Number.isFinite(fromLeaf) && fromLeaf > 0
+                                ? fromLeaf
+                                : chainStatBytesForId(chainId, "logical_live");
                             return {
                                 id: String(leaf.data.vdisk_id),
-                                exclusiveBytes: Number.isFinite(exclusiveBytes) ? exclusiveBytes : 0,
+                                chainId,
+                                liveBytes: Number.isFinite(liveBytes) ? liveBytes : 0,
                                 provisionBytes: Number.isFinite(provisionBytes) ? provisionBytes : 0,
                             };
                         })
-                        .sort((a, b) => {
-                            const ai = Number(a.id);
-                            const bi = Number(b.id);
-                            if (Number.isFinite(ai) && Number.isFinite(bi)) return ai - bi;
-                            return a.id.localeCompare(b.id);
-                        });
-                    const maxExclusive = ownerRows.length ? Math.max(...ownerRows.map(r => r.exclusiveBytes)) : 0;
-                    const totalExclusive = ownerRows.reduce((acc, r) => acc + r.exclusiveBytes, 0);
+                        .sort((a, b) => sortVdiskIdAsc(a.id, b.id));
+                    // Unique-chain total so shared-chain members are not double-counted.
+                    const liveByChain = new Map();
+                    liveRows.forEach(r => {
+                        const key = r.chainId || `vd:${r.id}`;
+                        if (!liveByChain.has(key)) liveByChain.set(key, r.liveBytes);
+                    });
+                    const totalLive = Array.from(liveByChain.values()).reduce((acc, n) => acc + n, 0);
                     fieldsHtml += `
                         <div class="inspector-vdisk-list-card mt-2 p-2 bg-slate-950/70 border ${borderClass} rounded-lg space-y-1.5">
-                            <div class="text-[11px] font-bold ${titleClass} border-b border-slate-800 pb-1 flex-shrink-0">${ownerLabel} VDisk Exclusive Sizes</div>
-                            <div class="text-[10px] text-slate-400 flex-shrink-0">Ordered by vdisk id (asc), exclusive / provisioned, total exclusive: <span class="font-mono text-emerald-300">${formatBytes(totalExclusive)}</span></div>
+                            <div class="text-[11px] font-bold ${titleClass} border-b border-slate-800 pb-1 flex-shrink-0">Live Usage</div>
+                            <div class="text-[10px] text-slate-400 flex-shrink-0">Live mutability only (excl. Immutable / ImmutableSnapshot). Ordered by vdisk id (asc), chain logical live / provisioned, total live: <span class="font-mono text-emerald-300">${formatBytes(totalLive)}</span></div>
                             <div class="inspector-vdisk-list-body pr-1 space-y-1.5 custom-scrollbar">
-                                ${ownerRows.map((row, idx) => {
-                                    const pct = maxExclusive > 0 ? Math.max(2, Math.round((row.exclusiveBytes / maxExclusive) * 100)) : 2;
+                                ${liveRows.length ? liveRows.map((row, idx) => {
+                                    // Bar = chain logical live / provisioned for this vdisk (cap at 100%).
+                                    const pct = row.provisionBytes > 0
+                                        ? Math.max(0, Math.min(100, Math.round((row.liveBytes / row.provisionBytes) * 100)))
+                                        : (row.liveBytes > 0 ? 100 : 0);
+                                    const barPct = pct > 0 ? Math.max(2, pct) : 0;
                                     return `
                                         <div class="text-[10px]">
                                             <div class="flex justify-between items-center mb-0.5 gap-2">
                                                 <span class="font-mono text-slate-200">${idx + 1}. ${row.id}</span>
-                                                <span class="font-mono text-amber-300 whitespace-nowrap">${formatBytes(row.exclusiveBytes)} / ${formatBytes(row.provisionBytes)}</span>
+                                                <span class="font-mono text-emerald-300 whitespace-nowrap">${formatBytes(row.liveBytes)} / ${formatBytes(row.provisionBytes)}</span>
                                             </div>
                                             <div class="h-2 bg-slate-800 rounded">
-                                                <div class="h-2 ${barClass} rounded" style="width:${pct}%"></div>
+                                                <div class="h-2 ${liveBarClass} rounded" style="width:${barPct}%"></div>
                                             </div>
                                         </div>
                                     `;
-                                }).join("")}
+                                }).join("") : `<div class="text-[10px] text-slate-500 italic">No live-mutability vdisks</div>`}
                             </div>
                         </div>
                     `;
