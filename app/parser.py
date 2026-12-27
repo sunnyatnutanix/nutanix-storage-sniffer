@@ -891,3 +891,57 @@ def parse_vdisk_map_by_nfs(vdisks: list) -> dict:
     return out
 
 
+def _normalize_pd_type(raw_type: str) -> str:
+    """Normalize cerebro protection_domain_type (e.g. kLegacy -> Legacy)."""
+    t = (raw_type or "").strip()
+    if not t:
+        return ""
+    if t.startswith("k") and len(t) > 1 and t[1].isupper():
+        return t[1:]
+    return t
+
+
+def parse_cerebro_protection_domains(log_text: str) -> dict:
+    """Parse ===CEREBRO_PD_START=== into vdisk_id -> {pd_name, pd_type}.
+
+    Multi-PD membership joins unique names/types with ', '.
+    """
+    if not log_text or not str(log_text).strip():
+        return {}
+
+    blocks = re.split(r'(?:\r?\n|^)===PD:\s*(.+?)===\s*(?:\r?\n|$)', log_text)
+    # re.split with a capturing group yields [preamble, name1, body1, name2, body2, ...]
+    by_vdisk = {}  # vid -> {"names": [...], "types": [...]}
+
+    i = 1
+    while i + 1 < len(blocks):
+        pd_name = (blocks[i] or "").strip()
+        body = blocks[i + 1] or ""
+        i += 2
+        if not pd_name:
+            continue
+
+        pd_type = ""
+        for m in re.finditer(r'^\s*protection_domain_type\s*:\s*(\S+)', body, re.MULTILINE):
+            pd_type = _normalize_pd_type(m.group(1))
+
+        vdisk_ids = re.findall(r'^\s*entity_vdisk_id_vec\s*:\s*(\d+)', body, re.MULTILINE)
+        for vid in vdisk_ids:
+            entry = by_vdisk.setdefault(str(vid), {"names": [], "types": []})
+            if pd_name not in entry["names"]:
+                entry["names"].append(pd_name)
+            if pd_type and pd_type not in entry["types"]:
+                entry["types"].append(pd_type)
+
+    out = {}
+    for vid, entry in by_vdisk.items():
+        rec = {}
+        if entry["names"]:
+            rec["pd_name"] = ", ".join(entry["names"])
+        if entry["types"]:
+            rec["pd_type"] = ", ".join(entry["types"])
+        if rec:
+            out[vid] = rec
+    return out
+
+

@@ -29,6 +29,7 @@ from app.parser import (
     parse_ncli_containers,
     parse_snapshot_tree_chain_ids,
     parse_ncli_containers_detailed,
+    parse_cerebro_protection_domains,
 )
 from app.model_chain import VdiskNode, ChainNode, ChainTree, ContainerGraph
 
@@ -494,6 +495,7 @@ def extract_log_sections(raw_output: str) -> dict:
         "===NCLI_SP_START===", "===NCLI_CTR_START===", "===SNAPSHOT_TREE_START===",
         "===SNAPSHOT_TREE_CHAIN_IDS_START===", "===CURATOR_START===", "===CURATOR_CHAIN_USAGE_START===",
         "===CURATOR_GARBAGE_START===", "===CURATOR_DATA_REDUCTION_START===",
+        "===CEREBRO_PD_START===",
         "===NFS_LS_START===", "===COLLECTOR_TIMING_START===",
     ]
     sections = {h: "" for h in headers}
@@ -1415,6 +1417,15 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
     data_reduction_map = parse_curator_data_reduction_report(
         sections.get("===CURATOR_DATA_REDUCTION_START===", "")
     )
+    pd_by_vdisk = parse_cerebro_protection_domains(sections.get("===CEREBRO_PD_START===", ""))
+    for vid, pd_info in pd_by_vdisk.items():
+        vd = vdisk_by_id.get(str(vid))
+        if not vd:
+            continue
+        if pd_info.get("pd_name"):
+            vd["pd_name"] = pd_info["pd_name"]
+        if pd_info.get("pd_type"):
+            vd["pd_type"] = pd_info["pd_type"]
 
     vm_by_vdisk_id = {}
     vm_by_owner_key = {}
@@ -1939,6 +1950,8 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
             "flush_log_id": vd.get("flush_log_id"),
             "last_updated_pithos_version": vd.get("last_updated_pithos_version"),
             "vdisk_snapshot_uuid": vd.get("vdisk_snapshot_uuid"),
+            "pd_name": vd.get("pd_name"),
+            "pd_type": vd.get("pd_type"),
             "params": slim_params or None,
             # Slim lineage_summary: role/root/depth only (no duplicated parent/children arrays).
             "lineage_summary": {
@@ -2482,8 +2495,11 @@ def process_container_chain_graph_logs(sections: dict, progress_callback=None):
                 promoted["container_name"] = cg.container_name
                 chain_nodes_out.append(promoted)
             if chain_nodes_out:
+                owner_name = str(owner or "")
                 container_children.append({
-                    "name": owner,
+                    "name": owner_name,
+                    "is_vm_group": owner_name.startswith("VM:"),
+                    "is_vg_group": owner_name.startswith("VG:"),
                     "aggregate_exclusive_bytes": owner_total,
                     "formatted_size": format_bytes(owner_total),
                     "children": chain_nodes_out,

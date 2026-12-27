@@ -132,6 +132,96 @@ def get_int_env(name, default):
         return default
 
 
+def shell_quote(val):
+    return "'" + str(val).replace("'", "'\"'\"'") + "'"
+
+
+def parse_pd_list_output(raw_out):
+    names = []
+    for line in (raw_out or "").splitlines():
+        line = line.strip()
+        if not line or "protection_domain_type" in line or line.startswith("[STDERR]"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2:
+            pd = parts[1].strip('"')
+            if pd and pd not in names:
+                names.append(pd)
+    return names
+
+
+def collect_protection_domain_names(timeout_sec=90):
+    cmds = [
+        "cerebro_cli list_protection_domains 2>/dev/null",
+        "cerebro_cli list_protection_domains list_entity_centric_protection_domains=true 2>/dev/null",
+    ]
+    names = []
+    for cmd in cmds:
+        out = run_cmd(cmd, timeout_sec=timeout_sec)
+        for pd in parse_pd_list_output(out):
+            if pd not in names:
+                names.append(pd)
+    return names
+
+
+def run_single_pd_query(idx, pd_name, timeout_sec=120):
+    cmd = (
+        'cerebro_cli query_protection_domain %s list_snapshot_handles="true;regular" 2>/dev/null '
+        '| grep -E "entity_vdisk_id_vec|^protection_domain_type"'
+        % shell_quote(pd_name)
+    )
+    out = run_cmd(cmd, timeout_sec=timeout_sec)
+    out_l = out.lower()
+    had_retry = False
+    if ("[timeout]" in out_l) or ("[error]" in out_l):
+        had_retry = True
+        out = run_cmd(cmd, timeout_sec=timeout_sec)
+    block = "===PD: %s===\n%s" % (pd_name, out.strip())
+    return idx, pd_name, had_retry, block
+
+
+def query_protection_domains_parallel(pd_names, max_workers=8, timeout_sec=120):
+    if not pd_names:
+        log("  [Cerebro PD] No protection domains to query.")
+        return ""
+
+    total = len(pd_names)
+    log(
+        "  [Cerebro PD] Starting: %d protection domains (workers: %d)"
+        % (total, max_workers)
+    )
+
+    results = []
+    completed = 0
+    start_time = time.time()
+
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        future_map = {
+            ex.submit(run_single_pd_query, i, pd, timeout_sec): (i, pd)
+            for i, pd in enumerate(pd_names)
+        }
+        for future in as_completed(future_map):
+            i, pd = future_map[future]
+            try:
+                idx, pd_name, had_retry, block = future.result()
+                results.append((idx, block))
+                completed += 1
+                pct = (completed / float(total)) * 100
+                elapsed = time.time() - start_time
+                suffix = " [WARNING: Retry encountered]" if had_retry else ""
+                log(
+                    "  [Cerebro PD] Progress: %d/%d PDs (%.1f%%) | Elapsed: %.1fs%s"
+                    % (completed, total, pct, elapsed, suffix)
+                )
+            except Exception as e:
+                results.append((i, "===PD: %s===\n[ERROR] %s" % (pd, str(e))))
+                completed += 1
+                log("  [Cerebro PD] PD '%s' crashed: %s" % (pd, str(e)))
+
+    results.sort(key=lambda x: x[0])
+    return "\n".join(r[1] for r in results if r[1])
+
+
 def run_batch_with_retry(batch_idx, ids_chunk, cmd_prefix, timeout_sec=240, retry_chunk_size=40):
     if not ids_chunk:
         return batch_idx, len(ids_chunk), False, ""
@@ -221,6 +311,7 @@ FAST_MODE = get_bool_env("FAST_MODE", False)
 MAX_CONTAINERS = get_int_env("MAX_CONTAINERS", 0)
 MAX_VDISKS = resolve_max_vdisks(_cli_args.max_vdisks)
 CURATOR_WORKERS = max(1, get_int_env("CURATOR_WORKERS", 4))
+CEREBRO_WORKERS = max(1, get_int_env("CEREBRO_WORKERS", 8))
 CURATOR_VDISK_CHUNK = max(1, get_int_env("CURATOR_VDISK_CHUNK", 80 if FAST_MODE else 120))
 CURATOR_CHAIN_CHUNK = max(1, get_int_env("CURATOR_CHAIN_CHUNK", 80 if FAST_MODE else 120))
 CURATOR_RETRY_CHUNK = max(1, get_int_env("CURATOR_RETRY_CHUNK", 30 if FAST_MODE else 40))
@@ -231,7 +322,7 @@ log(
 )
 
 # Step 1: Parallelized Core Metadata Gathering
-log("[1/9] Collecting core NCLI + vdisk metadata in parallel...")
+log("[1/10] Collecting core NCLI + vdisk metadata in parallel...")
 t0 = time.time()
 core_tasks = {
     "ncli_ctr": lambda: run_cmd("ncli container ls", timeout_sec=90),
@@ -257,7 +348,7 @@ vdisk_cfg = collected_core.get("vdisk_cfg", "")
 collector_timing["core_query_sec"] = round(time.time() - t0, 3)
 
 # Step 2: Container Extraction
-log("[2/9] Preparing container metadata for batching...")
+log("[2/10] Preparing container metadata for batching...")
 container_names = []
 for m in re.finditer(r"^\s*Name\s*:\s*([^\n]+)", ncli_ctr, re.MULTILINE):
     nm = m.group(1).strip()
@@ -269,7 +360,7 @@ log("  - Found %d unique containers" % len(container_names))
 collector_timing["nfs_ls_sec"] = 0.0
 
 # Step 3: Parse IDs and Report Totals
-log("[3/9] Parsing IDs for curator batching...")
+log("[3/10] Parsing IDs for curator batching...")
 RE_VDISK = re.compile(r"^\s*vdisk_id\s*:\s*(\d+)", re.MULTILINE)
 RE_CHAIN = re.compile(r"^\s*chain_id\s*:\s*\"([0-9a-fA-F-]{36})\"", re.MULTILINE)
 
@@ -287,7 +378,7 @@ log("  -> Total Chains: %d (split into %d batches of up to %d)" % (total_chains,
 enforce_vdisk_count_guardrail(total_vdisks, MAX_VDISKS)
 
 # Step 4: Curator vDisk Usage with Progress
-log("[4/9] Querying curator vdisk usage...")
+log("[4/10] Querying curator vdisk usage...")
 t0 = time.time()
 curator_out = run_chunked_parallel_with_progress(
     raw_vdisk_ids,
@@ -301,7 +392,7 @@ curator_out = run_chunked_parallel_with_progress(
 collector_timing["curator_vdisk_sec"] = round(time.time() - t0, 3)
 
 # Step 5: Curator Chain Usage with Progress
-log("[5/9] Querying curator chain usage...")
+log("[5/10] Querying curator chain usage...")
 t0 = time.time()
 curator_chain_out = run_chunked_parallel_with_progress(
     raw_chain_ids,
@@ -315,33 +406,49 @@ curator_chain_out = run_chunked_parallel_with_progress(
 collector_timing["curator_chain_sec"] = round(time.time() - t0, 3)
 
 # Step 6: Curator Garbage Report
-log("[6/9] Querying curator garbage report...")
+log("[6/10] Querying curator garbage report...")
 t0 = time.time()
 curator_garbage_out = run_binary("curator_cli display_garbage_report", timeout_sec=180)
 collector_timing["curator_garbage_sec"] = round(time.time() - t0, 3)
 
 # Step 7: Curator Data Reduction Report
-log("[7/9] Querying curator data reduction report...")
+log("[7/10] Querying curator data reduction report...")
 t0 = time.time()
 curator_data_reduction_out = run_binary("curator_cli display_data_reduction_report", timeout_sec=180)
 collector_timing["curator_data_reduction_sec"] = round(time.time() - t0, 3)
 
+# Step 8: Cerebro Protection Domain Details (Parallel)
+log("[8/10] Querying cerebro protection domains...")
+t0 = time.time()
+pd_names = collect_protection_domain_names(timeout_sec=90)
+log("  - Found %d unique protection domains" % len(pd_names))
+cerebro_pd_out = query_protection_domains_parallel(
+    pd_names,
+    max_workers=CEREBRO_WORKERS,
+    timeout_sec=90 if FAST_MODE else 120,
+)
+collector_timing["cerebro_pd_sec"] = round(time.time() - t0, 3)
+
 collector_timing["container_count"] = len(container_names)
 collector_timing["vdisk_count"] = total_vdisks
 collector_timing["chain_count"] = total_chains
+collector_timing["protection_domain_count"] = len(pd_names)
 collector_timing["max_vdisks"] = MAX_VDISKS
 collector_timing["fast_mode"] = FAST_MODE
 collector_timing["skip_nfs_ls"] = True
-collector_timing["collector_workers"] = {"curator": CURATOR_WORKERS}
+collector_timing["collector_workers"] = {
+    "curator": CURATOR_WORKERS,
+    "cerebro": CEREBRO_WORKERS,
+}
 collector_timing["collector_chunk"] = {
     "vdisk": CURATOR_VDISK_CHUNK,
     "chain": CURATOR_CHAIN_CHUNK,
     "retry": CURATOR_RETRY_CHUNK,
 }
 
-# Step 8 & 9: Serialization and Completion (gzip for smaller upload)
+# Step 9 & 10: Serialization and Completion (gzip for smaller upload)
 out_filename = "vdisk_sniffer_offline.log.gz"
-log("[8/9] Writing compressed output to %s..." % out_filename)
+log("[9/10] Writing compressed output to %s..." % out_filename)
 # Py2/Py3: write text via GzipFile in binary mode.
 _payload = (
     "===VDISK_CFG_START===\n" + vdisk_cfg + "\n"
@@ -353,6 +460,7 @@ _payload = (
     + "===CURATOR_CHAIN_USAGE_START===\n" + curator_chain_out + "\n"
     + "===CURATOR_GARBAGE_START===\n" + curator_garbage_out + "\n"
     + "===CURATOR_DATA_REDUCTION_START===\n" + curator_data_reduction_out + "\n"
+    + "===CEREBRO_PD_START===\n" + cerebro_pd_out + "\n"
     + "===COLLECTOR_TIMING_START===\n" + json.dumps(collector_timing) + "\n"
 )
 if isinstance(_payload, type(u"")):
@@ -362,4 +470,4 @@ else:
 with gzip.open(out_filename, "wb") as f:
     f.write(_payload_bytes)
 
-log("[9/9] DONE: upload 'vdisk_sniffer_offline.log.gz' to VDisk Sniffer.")
+log("[10/10] DONE: upload 'vdisk_sniffer_offline.log.gz' to VDisk Sniffer.")

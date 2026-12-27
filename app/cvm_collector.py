@@ -31,13 +31,13 @@ class CVMCollector:
 from __future__ import print_function
 import subprocess, re, sys, time, json
 import os
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 collector_timing = {}
 DEFAULT_MAX_VDISKS = 200000
 
 def emit_progress(step_num, message):
-    print("===PROGRESS:%s/9:%s===" % (step_num, message))
+    print("===PROGRESS:%s/10:%s===" % (step_num, message))
     sys.stdout.flush()
 
 def run_cmd(cmd, timeout_sec=60):
@@ -141,6 +141,70 @@ def run_chunked_parallel(ids, chunk_size, max_workers, cmd_prefix, timeout_sec=2
     results.sort(key=lambda x: x[0])
     return "\n".join(r[1] for r in results if r[1])
 
+def shell_quote(val):
+    return "'" + str(val).replace("'", "'\"'\"'") + "'"
+
+def parse_pd_list_output(raw_out):
+    names = []
+    for line in (raw_out or "").splitlines():
+        line = line.strip()
+        if not line or "protection_domain_type" in line or line.startswith("[STDERR]"):
+            continue
+        parts = line.split()
+        if len(parts) >= 2:
+            pd = parts[1].strip('"')
+            if pd and pd not in names:
+                names.append(pd)
+    return names
+
+def collect_protection_domain_names(timeout_sec=90):
+    cmds = [
+        "cerebro_cli list_protection_domains 2>/dev/null",
+        "cerebro_cli list_protection_domains list_entity_centric_protection_domains=true 2>/dev/null",
+    ]
+    names = []
+    for cmd in cmds:
+        out = run_cmd(cmd, timeout_sec=timeout_sec)
+        for pd in parse_pd_list_output(out):
+            if pd not in names:
+                names.append(pd)
+    return names
+
+def run_single_pd_query(idx, pd_name, timeout_sec=120):
+    cmd = (
+        'cerebro_cli query_protection_domain %s list_snapshot_handles="true;regular" 2>/dev/null '
+        '| grep -E "entity_vdisk_id_vec|^protection_domain_type"'
+        % shell_quote(pd_name)
+    )
+    out = run_cmd(cmd, timeout_sec=timeout_sec)
+    out_l = out.lower()
+    had_retry = False
+    if ("[timeout]" in out_l) or ("[error]" in out_l):
+        had_retry = True
+        out = run_cmd(cmd, timeout_sec=timeout_sec)
+    block = "===PD: %s===\n%s" % (pd_name, out.strip())
+    return idx, pd_name, had_retry, block
+
+def query_protection_domains_parallel(pd_names, max_workers=8, timeout_sec=120):
+    if not pd_names:
+        return ""
+    total = len(pd_names)
+    results = []
+    with ThreadPoolExecutor(max_workers=max_workers) as ex:
+        future_map = {
+            ex.submit(run_single_pd_query, i, pd, timeout_sec): (i, pd)
+            for i, pd in enumerate(pd_names)
+        }
+        for future in as_completed(future_map):
+            i, pd = future_map[future]
+            try:
+                idx, pd_name, had_retry, block = future.result()
+                results.append((idx, block))
+            except Exception as e:
+                results.append((i, "===PD: %s===\n[ERROR] %s" % (pd, str(e))))
+    results.sort(key=lambda x: x[0])
+    return "\n".join(r[1] for r in results if r[1])
+
 FAST_MODE = get_bool_env("FAST_MODE", False)
 MAX_CONTAINERS = get_int_env("MAX_CONTAINERS", 0)
 # Injected by host collector; env MAX_VDISKS can still override when set on CVM.
@@ -154,6 +218,7 @@ if _env_max:
 else:
     MAX_VDISKS = max(0, int(_injected_max_vdisks))
 CURATOR_WORKERS = max(1, get_int_env("CURATOR_WORKERS", 4))
+CEREBRO_WORKERS = max(1, get_int_env("CEREBRO_WORKERS", 8))
 CURATOR_VDISK_CHUNK = max(1, get_int_env("CURATOR_VDISK_CHUNK", 80 if FAST_MODE else 120))
 CURATOR_CHAIN_CHUNK = max(1, get_int_env("CURATOR_CHAIN_CHUNK", 80 if FAST_MODE else 120))
 CURATOR_RETRY_CHUNK = max(1, get_int_env("CURATOR_RETRY_CHUNK", 30 if FAST_MODE else 40))
@@ -232,16 +297,26 @@ t0 = time.time()
 emit_progress(7, "Querying curator data reduction report...")
 curator_data_reduction_out = run_binary("curator_cli display_data_reduction_report", timeout_sec=180)
 collector_timing["curator_data_reduction_sec"] = round(time.time() - t0, 3)
+t0 = time.time()
+emit_progress(8, "Querying cerebro protection domains...")
+pd_names = collect_protection_domain_names(timeout_sec=90)
+cerebro_pd_out = query_protection_domains_parallel(
+    pd_names,
+    max_workers=CEREBRO_WORKERS,
+    timeout_sec=90 if FAST_MODE else 120,
+)
+collector_timing["cerebro_pd_sec"] = round(time.time() - t0, 3)
 collector_timing["container_count"] = len(container_names)
 collector_timing["vdisk_count"] = len(raw_vdisk_ids)
 collector_timing["chain_count"] = len(raw_chain_ids)
+collector_timing["protection_domain_count"] = len(pd_names)
 collector_timing["max_vdisks"] = MAX_VDISKS
 collector_timing["fast_mode"] = FAST_MODE
 collector_timing["skip_nfs_ls"] = True
-collector_timing["collector_workers"] = {"curator": CURATOR_WORKERS}
+collector_timing["collector_workers"] = {"curator": CURATOR_WORKERS, "cerebro": CEREBRO_WORKERS}
 collector_timing["collector_chunk"] = {"vdisk": CURATOR_VDISK_CHUNK, "chain": CURATOR_CHAIN_CHUNK, "retry": CURATOR_RETRY_CHUNK}
 
-emit_progress(8, "Finalizing live scan output...")
+emit_progress(9, "Finalizing live scan output...")
 print("===VDISK_CFG_START===")
 print(vdisk_cfg)
 print("===NCLI_SP_START===")
@@ -260,9 +335,11 @@ print("===CURATOR_GARBAGE_START===")
 print(curator_garbage_out)
 print("===CURATOR_DATA_REDUCTION_START===")
 print(curator_data_reduction_out)
+print("===CEREBRO_PD_START===")
+print(cerebro_pd_out)
 print("===COLLECTOR_TIMING_START===")
 print(json.dumps(collector_timing))
-emit_progress(8, "DONE: live CVM scan complete.")
+emit_progress(10, "DONE: live CVM scan complete.")
 print("===COLLECTOR_OUTPUT_COMPLETE===")
 sys.stdout.flush()
 """.replace("<<MAX_VDISKS>>", str(max_vdisks))
@@ -355,6 +432,7 @@ sys.stdout.flush()
                 "===CURATOR_CHAIN_USAGE_START===",
                 "===CURATOR_GARBAGE_START===",
                 "===CURATOR_DATA_REDUCTION_START===",
+                "===CEREBRO_PD_START===",
                 "===COLLECTOR_TIMING_START===",
                 "===COLLECTOR_OUTPUT_COMPLETE===",
             ]

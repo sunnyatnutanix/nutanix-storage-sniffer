@@ -437,7 +437,7 @@
             </div>
 
             <div class="relative">
-                <input type="text" id="search-input" oninput="onSearchInput()" onkeydown="onSearchKeyDown(event)" placeholder="Search VDisk ID, Parent VDisk ID, Chain ID (e.g. Chain ID: uuid), VDisk Name, NFS File..."
+                <input type="text" id="search-input" oninput="onSearchInput()" onkeydown="onSearchKeyDown(event)" placeholder="Search VDisk ID, Parent VDisk ID, Chain ID, VDisk Name, PD Name, NFS File..."
                        class="w-full bg-slate-950 border border-slate-700 focus:border-sky-500 rounded-lg px-4 py-3 text-sm text-slate-300 focus:outline-none font-mono">
                 <button onclick="clearSearch()" id="search-clear-btn" class="hidden absolute right-3 top-3 text-slate-400 hover:text-white text-xs font-mono bg-slate-800 px-2 py-1 rounded">Clear</button>
             </div>
@@ -2164,12 +2164,19 @@
                 return false;
             }
 
+            if (q.startsWith("pd name:") || q.startsWith("pd:")) {
+                const targetPd = q.replace(/^pd name:|^pd:/, "").trim();
+                if (data.pd_name && String(data.pd_name).toLowerCase().includes(targetPd)) return true;
+                return false;
+            }
+
             if (data.name && data.name.toLowerCase().includes(q)) return true;
             if (data.vdisk_id && String(data.vdisk_id).toLowerCase().includes(q)) return true;
             if (data.vdisk_size && String(data.vdisk_size).toLowerCase().includes(q)) return true;
             if (data.vdisk_uuid && String(data.vdisk_uuid).toLowerCase().includes(q)) return true;
             if (data.chain_id && String(data.chain_id).toLowerCase().includes(q)) return true;
             if (data.vdisk_name && String(data.vdisk_name).toLowerCase().includes(q)) return true;
+            if (data.pd_name && String(data.pd_name).toLowerCase().includes(q)) return true;
             if (data.nfs_file_name && String(data.nfs_file_name).toLowerCase().includes(q)) return true;
             if (data.parent_vdisk_id && String(data.parent_vdisk_id).toLowerCase().includes(q)) return true;
 
@@ -5257,7 +5264,7 @@
                 return false;
             }
             const name = String(data.name || "");
-            if (name.startsWith("VM:") || name.startsWith("VG:") || name.startsWith("Used Space")) {
+            if (isOwnerGroupTimelineHost(data) || name.startsWith("Used Space")) {
                 return false;
             }
             // Container folder: has container_id and is not a chain/vdisk leaf.
@@ -5276,6 +5283,13 @@
         }
 
         // Drill-down hosts that may show the treemap ↔ timeline switch.
+        function isOwnerGroupTimelineHost(data) {
+            if (!data) return false;
+            if (data.is_vm_group || data.is_vg_group) return true;
+            const name = String(data.name || "");
+            return name.startsWith("VM:") || name.startsWith("VG:");
+        }
+
         function isChainTimelineHostData(data) {
             if (!data) return false;
             // Chain exclusive / shared-snapshots block (existing).
@@ -5291,7 +5305,7 @@
             if (name === "Shared Storage" || name === "Snapshots / Files" || name === "Shared Snapshots") {
                 return true;
             }
-            if (name.startsWith("VM:") || name.startsWith("VG:")) return true;
+            if (isOwnerGroupTimelineHost(data)) return true;
             if (name.startsWith("Used Space")) return true;
             if (isTimelineContainerHostData(data)) return true;
             return false;
@@ -6565,6 +6579,8 @@
                         <div><span class="text-slate-400">Chain ID:</span> ${info.chain_id || "n/a"}</div>
                         <div><span class="text-slate-400">Parent VDisk ID:</span> ${info.parent_vdisk_id || "n/a"}</div>
                         <div><span class="text-slate-400">VDisk Name:</span> ${info.vdisk_name || "n/a"}</div>
+                        <div><span class="text-slate-400">PD Name:</span> ${info.pd_name || "n/a"}</div>
+                        <div><span class="text-slate-400">PD Type:</span> ${info.pd_type || "n/a"}</div>
                         ${(info.inherited_usage_bytes !== undefined && info.inherited_usage_bytes !== null) ? `<div><span class="text-slate-400">Shared Storage:</span> ${formatBytes(Number(info.inherited_usage_bytes) || 0)}</div>` : ""}
                         <div><span class="text-slate-400">VDisk Creation Time:</span> ${vdiskCreationTime}</div>
                     </div>
@@ -7186,13 +7202,13 @@
             const hasDescendants = childIdsFor(rootId).length > 0;
             if (!hasDescendants && (!memberSet || memberSet.size <= 1)) {
                 return `
-                    <div class="max-h-48 overflow-y-auto pr-1" onmouseleave="setInspectorChainTreemapHover(null)">
+                    <div class="pr-1" onmouseleave="setInspectorChainTreemapHover(null)">
                         <div class="text-[10px]">${chainRowWrap(rootId, true)}</div>
                         <div class="text-slate-500 italic text-[10px] mt-1">No descendant chains</div>
                     </div>
                 `;
             }
-            return `<div class="max-h-48 overflow-y-auto pr-1" onmouseleave="setInspectorChainTreemapHover(null)">${renderNode(rootId, true)}</div>`;
+            return `<div class="pr-1" onmouseleave="setInspectorChainTreemapHover(null)">${renderNode(rootId, true)}</div>`;
         }
 
         function renderInspectorChainFamilySection(currentChainId, memberChainIds, options) {
@@ -7802,6 +7818,8 @@
                     <div><span class="text-slate-400">Container ID:</span> <span class="font-mono text-slate-200">${valOrNa(info.container_id)}</span></div>
                     <div><span class="text-slate-400">VDisk Type:</span> <span class="font-mono text-slate-200">${valOrNa(info.vdisk_type)}</span></div>
                     <div><span class="text-slate-400">Mutability:</span> <span class="font-mono text-slate-200">${valOrNa(info.mutability_state)}</span></div>
+                    <div><span class="text-slate-400">PD Name:</span> <span class="font-mono text-slate-200 break-all">${valOrNa(info.pd_name)}</span></div>
+                    <div><span class="text-slate-400">PD Type:</span> <span class="font-mono text-slate-200">${valOrNa(info.pd_type)}</span></div>
                     <div><span class="text-slate-400">Classification:</span> <span class="font-mono text-slate-200">${valOrNa(info.classification_reason)}</span></div>
                     <div><span class="text-slate-400">Mapped VM:</span> <span class="font-mono text-slate-200">${valOrNa(info.mapped_vm_name)}</span></div>
                     <div><span class="text-slate-400">Mapped VG:</span> <span class="font-mono text-slate-200">${valOrNa(info.mapped_vg_name)}</span></div>
